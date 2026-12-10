@@ -1,0 +1,13 @@
+[Unit]
+Description=Doremi single-user bot workspace
+
+[Service]
+Type=simple
+WorkingDirectory=%h/chatgpt-bot
+ExecStart=%h/chatgpt-bot/.venv/bin/python -m app.main
+UMask=0077
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

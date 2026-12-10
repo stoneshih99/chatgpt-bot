@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf" content="{{s.csrf}}">
+<meta name="welcome" content="{{1 if s.welcome else 0}}">
+<title>Doremi ｜ Bot 工作台</title>
+<link rel="stylesheet" href="/static/workspace.css">
+<script src="/static/workspace.js" defer></script>
+</head>
+<body>
+<div id="shade" hidden></div>
+<aside id="sidebar">
+  <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#155843"/><path d="M11 13v10m7-15v20m7-17v14" stroke="#acf0cc" stroke-width="3.4" stroke-linecap="round"/></svg>Doremi
+    <button class="icon mobile" data-action="close" aria-label="關閉選單" data-icon="x"></button>
+  </div>
+  <button class="solid new" data-action="new" data-icon="plus">新增 Bot</button>
+  <label class="search" data-icon="search"><input type="search" id="search" placeholder="搜尋 Bot" aria-label="搜尋 Bot"></label>
+  <nav id="roster" aria-label="Bot 清單"></nav>
+  <div class="bottom">
+    <button data-action="archive-list" id="archives" data-icon="archive">已封存 <span id="count"></span></button>
+    <button data-action="account" id="account" data-icon="user"><span>訂閱設定</span></button>
+  </div>
+</aside>
+<main>
+  <header>
+    <button class="icon mobile" data-action="menu" aria-label="開啟 Bot 清單" data-icon="menu"></button>
+    <div id="heading"></div>
+    <button id="panel-btn" class="icon" data-action="panel" data-icon="panel" aria-label="切換 Bot 詳情" title="Bot 詳情"></button>
+  </header>
+  <div id="chat" tabindex="0" aria-label="對話紀錄"></div>
+  <div class="composer">
+    <div id="notice" role="status" hidden></div>
+    <form id="compose">
+      <textarea id="text" rows="2" maxlength="12000" aria-label="訊息" placeholder="輸入訊息…"></textarea>
+      <div class="toolbar">
+        <button type="button" data-action="remember" data-icon="book" title="新增私人記憶">記憶</button>
+        <div class="spacer"></div>
+        <button type="button" data-action="account" id="connect" data-icon="link">連接 ChatGPT</button>
+        <select id="model" aria-label="選擇模型" hidden></select>
+        <button class="solid" id="send" aria-label="送出訊息" title="送出訊息" data-icon="up"></button>
+      </div>
+    </form>
+    <div class="foot"><span id="mode"></span><span>Enter 送出　Shift + Enter 換行</span></div>
+  </div>
+</main>
+<aside id="details" aria-label="Bot 詳情"></aside>
+<dialog id="modal"><div class="modal-top"><h2></h2><button data-action="dismiss" class="icon" aria-label="關閉" data-icon="x"></button></div><div id="content"></div></dialog>
+<div id="toast" role="alert" hidden></div>
+<form hidden id="auth" method="post" action="/login"><input name="csrf" value="{{s.csrf}}"><input name="workspace" value="1"></form>
+</body>
+</html>

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Doremi Installer
+Name[zh_TW]=Doremi 安裝程式
+Comment=Install or launch your personal Doremi workspace
+Exec=sh -c "exec sh \\"\\$(dirname \\"\\$1\\")/Install.command\\"" doremi %k
+Terminal=true
+Icon=system-software-install
+Categories=Utility;

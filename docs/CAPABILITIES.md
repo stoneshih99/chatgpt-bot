@@ -1,0 +1,125 @@
+# 環境與驗證紀錄
+
+盤點日期為 2026-12-10，時區 Asia/Taipei。目標是先確認單人本機環境能否僅使用既有 ChatGPT 訂閱。只讀取現有工具狀態，未建立雲端主機或排程。
+
+## 本機與原生產品
+
+| 項目 | 觀察結果與證據 | 尚未確認 |
+|---|---|---|
+| 工作目錄 | 初查為空目錄，沒有 Git 儲存庫。 | 尚未建立遠端或發布任何程式。 |
+| Mac | `sw_vers`、`uname -sm` 回報 macOS 26.5.2、Darwin arm64。 | 休眠、斷電期間無法在本機執行。 |
+| 執行環境 | Python 3.13.5、SQLite 3.49.1、uv 0.11.8、Node.js 26.6.0。 | 第一階段只使用 Python 與 uv。 |
+| Codex | `codex --version` 為 0.169.0，`codex login status` 顯示以 ChatGPT 登入，`codex app-server --help` 可用。 | 新應用仍須單獨授權。未以 Codex 既有憑證發送請求。 |
+| 訂閱 | 兩次實測前後的 Codex 唯讀用量查詢均顯示 Credits 餘額為 0。 | Codex 顯示的是帳號狀態，不能單靠餘額推算 Doremi 的帳單或用量。 |
+| 原生 dot、Work | 已透過 ChatGPT 網頁版的私人 dot「Doremi」操作其雲端工作區，見下方常駐測試。 | 尚未驗證 Work 或自建平台與原生 dot 的橋接。 |
+| Skills | 工作階段可讀 Codex 的 openai-docs 技能。 | 未確認 ChatGPT 原生 Skills 或跨應用同步。 |
+| Scheduled Tasks | 原生排程工具的唯讀查詢成功。 | 未建立或觸發任何排程，未測定事件來源資格。 |
+| 雲端 | Codex 可列出既有雲端環境設定。 | 設定清單無法證明存在可部署常駐服務的主機。 |
+
+## 訂閱驗證
+
+| 項目 | 狀態 | 依據 |
+|---|---|---|
+| 公開 OIDC 設定、簽章公鑰 | PASS | 本機以 HTTPS 讀取 OpenAI discovery 與 JWKS，均回傳 200。 |
+| 本機啟動與畫面 | PASS | 首頁 HTTP 200，`lsof` 僅見 127.0.0.1:8751。隔離的 Chrome 測試檢查桌機及 375px 手機版，登入表單回傳 303，沒有在測試瀏覽器進行授權。 |
+| OAuth 起始請求 | PASS | 首次申請因 UUID 缺少 URN 前綴遭拒。兩個回歸測試重現後修正，保留舊 UUID，正式授權端點以 HTTP 302 導向下一步。 |
+| 官方登入與推論授權 | PASS | 已驗證 ID token、訂閱推論權限與帳號模型清單。已用同一次登入完成兩次 SIWC 推論。 |
+| 費用設定人工核對 | PASS | 使用者於對話確認此應用不可使用 Credits，且自動購買未開啟。兩次紀錄皆為 `user_confirmed`。程式無法直接讀取官方計費開關或逐筆帳單。 |
+| 真實模型回覆與兩個獨立輸入 | PASS | 本機頁面顯示 `CHECKED`，兩筆 `response.completed` 與頁面回覆一致。未使用 API Key。 |
+| 官方請求 ID | BLOCKED | 本次兩筆紀錄的 `request_id` 都是 null。原始紀錄保持不變，不為補 ID 重送。 |
+| 本機模擬測試 | PASS | 22 個測試，見 `tests/test_check.py` 與本機 `runtime/checks.xml`。包含範圍不足、錯誤身分、過期、未確認費用、串流中斷、重複送出、額度阻塞、主機格式與識別碼缺漏。 |
+
+### 真實測試紀錄
+
+2026-12-10（Asia/Taipei），本機 `runtime/checks.jsonl` 第 1、2 行。登入後先由本人送出 Research。之後本人回報已完成第二次測試，但檔案與重新載入的頁面均僅顯示第一筆。經本人確認費用保護後，助理於仍待送出的第 2 步提交一次 Engineer。再次核對共兩筆，兩組隨機碼各自符合預期。
+
+| 時間 | 測試角色 | 模型 | 回報的總 tokens | 完成後狀態 |
+|---|---|---|---:|---|
+| 12:37:03 | Research | gpt-6.2-sol | 35 | READY |
+| 12:39:20 | Engineer | gpt-6.2-sol | 33 | CHECKED |
+
+兩次共 68 tokens。每次請求只包含各自的測試碼，沒有傳入另一個角色的訊息。這項測試尚未涵蓋長期記憶隔離、重啟恢復或跨 Bot 委派。
+
+後續版本會分開保留本機送出的 `X-Client-Request-Id`、服務回傳的 `x-request-id` 與串流完成事件的回覆 ID。該變更已通過模擬測試，並於 Phase 2 重啟時套用。詳見 [OpenAI 請求追蹤說明](https://developers.openai.com/api/reference/overview/)。
+
+服務在同一帳號授權下分別發送兩個最小輸入，僅供手動驗證。未實作長期保管權杖、定時刷新或無人值守推論。正式平台不得以測試頁的勾選狀態自動啟用排程。
+
+## Phase 2 工作台
+
+2026-12-10 於相同 Mac 測試。工作台使用原有 FastAPI、Jinja、原生 JavaScript 和 SQLite。首頁改為 Bot 清單與聊天，原測試頁移至 `/subscription`。本階段採單程序、單工作模式。
+
+| 驗證 | 結果 | 範圍與證據 |
+|---|---|---|
+| 本機測試 | PASS | 共 34 項通過。執行 `uv run --locked python -m pytest -q --junitxml=runtime/workspace-tests.xml`，詳見 `tests/test_workspace.py`、`tests/test_check.py`。Starlette 對測試用 httpx 發出相容性棄用警告。 |
+| 隔離瀏覽器操作 | PASS | 以臨時資料庫與模擬模型測試新增分組 Bot、修改記憶、串流、停止、重載、複製、釘選、暫停、封存復原。確認副本不含原對話與私人記憶，390px 也可操作兩側抽屜。 |
+| 重新啟動 | PASS | 重建應用後核對穩定 ID、主助理、封存狀態、對話和記憶。模擬上次程序中斷時不重送。 |
+| 正式本機資料庫 | PASS | 只監聽 127.0.0.1:8751。初始化四個 Bot，搜尋「工程」只顯示 Engineer，清除後恢復四個角色。SQLite 完整性檢查通過。在臨時目錄還原備份後四個 ID 相同，外鍵無異常。 |
+| 新版多輪真實對話 | NOT_RUN | 先前 Phase 1 的真實單次回覆與本階段的模擬模型測試分開記錄。新版需重新登入才能進行真實多輪驗證。 |
+
+## dot 雲端電腦常駐測試
+
+**未通過。** 工作區能保存檔案，前景程式在關閉分頁後也曾短暫執行，但兩種啟動方式都未能在重新連線時繼續提供服務。不建議將自建工作台或排程器部署於此作為唯一常駐主機。
+
+2026-12-10，以下時間均為台灣時間。透過私人 dot「Doremi」在其 Debian 13 雲端工作區執行。雲端資料依據為 dot 回傳的原始 HTTP 回應、SQLite 查詢和終端紀錄，另由本機記錄測試分頁關閉及重開時間。未直接登入雲端終端機，未搬移本機工作台、資料庫或登入憑證。
+
+三次測試使用同一支 Python 標準庫程式，分別使用獨立目錄。程式只在 `127.0.0.1` 隨機埠提供 `/health`，每 5 秒寫入一次 SQLite 並提交，不補寫，15 分鐘或看到 `STOP` 檔就退出。沒有對外開埠、呼叫模型的程式碼、排程或自動重啟。測試指令透過原生 dot 對話送出。
+
+| 測試 | 首次查驗 | 後續查驗 |
+|---|---|---|
+| 一般背景程序，`doremi-probe-1210-6d92` | 13:13:40 啟動，埠 53393 回傳 HTTP 200，尚未到第一筆心跳。 | 分頁關閉約 6 分 25 秒。13:21:27 原端點拒絕連線，資料庫 0 筆。程式、SQLite、啟動資訊與 log 仍在。 |
+| 同程式對照，`doremi-control-1210-6d92` | 啟動指令保留約 16 秒。13:23:00 埠 43413 回傳 HTTP 200，資料庫 3 筆，心跳間隔約 5.004 秒。 | 啟動指令正常退出約 12.27 秒後，另一指令查詢原端點遭拒，仍是相同 3 筆。兩次背景實驗都在複查後才建立 `STOP`。 |
+| 前景終端工作階段，`doremi-session-1210-6d92` | 13:24:06 啟動。13:24:14 另一條指令可讀取 1 筆心跳，但連線至埠 37005 遭拒。 | 分頁自 13:24:23 至 13:31:06 關閉。13:32:09 查到 29 筆，末筆在 13:26:31，已中斷約 337 秒。原工作階段無法恢復。 |
+
+前景測試的首末筆相距 140.111 秒，28 個間隔均約 5 秒。末筆距離關閉分頁約 129 秒，距離啟動約 145 秒，早於預定的 13:39:06 截止時間。即使另一條指令連線遭拒，心跳仍曾增加，故不能單憑 HTTP 失敗判斷程序已終止。
+
+13:32:21 再查仍為 29 筆，才建立 `STOP`。6.30 秒後查驗，筆數與末筆時間均未變。終端回報 `exec-server transport disconnected`，未取得退出碼。無法判定是程序被終止、環境暫停或其他原因，也無法由單次結果推定固定時限。三個測試目錄保留在原雲端工作區。未測試 Mac 關機或完整工作台部署。
+
+前景測試的 29 筆時間以第一筆 13:24:11.854035 為基準，以下為 dot 回傳的毫秒偏移量，便於複核。
+
+```json
+[0, 5003, 10007, 15011, 20015, 25018, 30022, 35026, 40029, 45034, 50038, 55041, 60045, 65050, 70054, 75057, 80062, 85066, 90070, 95074, 100078, 105082, 110086, 115091, 120095, 125099, 130103, 135107, 140111]
+```
+
+## 安裝包與部署驗證
+
+在專案根目錄執行 `python3 tools/package.py`，取得 `dist/chatgpt-bot.zip`。打包工具按檔案清單收錄程式、測試、鎖定檔、使用者文件及服務範本。若新增必要檔案，請更新清單，並從全新解壓目錄重跑測試。請勿直接壓縮正在使用的專案目錄。
+
+2026-12-10 驗證，安裝步驟見[本機指南](INSTALL_LOCAL.md)與[自管 VM 指南](INSTALL_VM.md)。
+
+| 環境 | 驗證結果 |
+|---|---|
+| 手動安裝包 | 第一版 ZIP 含 19 個檔案，內部連結及錨點可解析。未含 `runtime/`、虛擬環境、開發者實驗紀錄或快取。 |
+| macOS arm64 | 全新目錄以 Python 3.13.5 和 uv 0.11.8 安裝。TestClient 驗證首頁、靜態檔、四個預設 Bot 及未登入狀態。34 項測試通過。原本的 8751 服務維持執行。 |
+| Ubuntu 22.04 arm64 容器 | 一般帳號以 Python 3.13.18 和 uv 0.13.13 安裝，34 項測試通過。兩平台各有一則 Starlette 測試用 httpx 棄用警告。以服務範本的指令啟動，再以本機指南的指令重啟，Bot ID 保留。 |
+| SSH 通道 | 另一個 Ubuntu 容器以 OpenSSH 本機轉送到 8751，首頁與 JavaScript 回傳 200，四個 Bot 皆可見。關閉後重連成功。未授權的空回呼如預期回傳 400。 |
+| systemd | `systemd-analyze --user verify` 通過，離線啟用後 `is-enabled` 顯示 `enabled`。容器內未以 systemd 啟動作業系統，未驗證使用者服務自動啟動、登出常駐或 VM 重開機。 |
+| 尚未驗證 | Windows 實機、實際雲端 VM、經 SSH 通道的正式 OAuth 與模型推論。 |
+
+本版只涵蓋使用者各自在自己的主機安裝。專案尚未指定對外授權條款。若計畫公開發行、收費或代管，應另外確認授權與 [OpenAI 的適用範圍](https://developers.openai.com/siwc/token-sharing-open-source)。
+
+### 一鍵安裝包
+
+2026-12-10 文字選單版 ZIP 共 26 個檔案。啟動入口為 `Install.command` 與 `Install.cmd`。兩者共用 `tools/install.py`。自動下載的 uv 版本固定為 0.13.13，更新時需一併核對 [Astral 官方下載](https://docs.astral.sh/uv/getting-started/installation/)的安裝腳本與兩個 Windows ZIP 的 SHA-256。
+
+| 驗證項目 | 實測範圍 |
+|---|---|
+| 安裝包回歸 | macOS 和 Ubuntu 從 ZIP 解壓後各通過 50 項測試。包括目的地格式、取消流程、上傳清單、連接埠衝突、拒絕變更 linger 及服務失敗時停止。各有一則既有的 Starlette 棄用警告。 |
+| 本機入口 | macOS 已驗證執行權限、選單及 8751 衝突保護，未中斷既有服務。Ubuntu 以一般帳號從未安裝 uv、Python 3.13 的環境啟動，成功下載、安裝、顯示四個 Bot，Ctrl+C 後連接埠關閉。 |
+| VM 入口 | 兩個隔離的 Ubuntu 容器，實測 SSH、傳送程式、建立獨立環境、HTTP 查驗、通道及重連。主機不支援使用者服務時會在建立安裝目錄前停止。後續成功路徑以測試替身模擬使用者服務管理員及 linger 狀態，實際執行範本檢查、離線啟用及工作台程序。關閉再重連後 VM 程序 ID 與 Bot ID 不變。 |
+| 未實測 | Windows 雙擊啟動、實際 VM 的 sudo 與 linger、systemd 啟動和重開機、雲端登入與推論。已核對 Windows x64、ARM64 官方套件的雜湊與 uv.exe 路徑。 |
+
+### 圖形化安裝包
+
+2026-12-10，ZIP 共 33 個檔案，已核對內容、啟動權限及說明文件連結。桌面入口共用 `tools/gui.py` 和 `tools/install.py`。VM 上傳清單仍為 13 個執行所需檔案，不包括圖形介面、本機資料或登入狀態。
+
+- 從 ZIP 解壓後執行 `QT_QPA_PLATFORM=offscreen uv run --locked --python 3.13 --with PySide6-Essentials==6.10.2 python -m pytest -q`，在 macOS 通過 55 項，仍有一則既有 Starlette 棄用警告。未額外載入 PySide6 時，圖形介面測試模組會略過。
+- macOS 原生視窗已驗證本機與 VM 的卡片切換、未填主機提示、埠占用保護及結束。Linux 桌面捷徑通過 desktop-file-validate，另以 gio 驗證含空格的目錄路徑。
+- 透過 Qt 介面測試本機服務、SSH 部署至隔離 Ubuntu 容器、中斷及重連。為避開本機現有服務，測試使用其他本機埠並保留遠端預期的 Host。兩種部署的四個初始 Bot 各自獨立，重連後遠端 ID 相同。瀏覽器自動開啟以測試替身記錄呼叫，直接以 HTTP 查驗工作台。
+- 容器內的 systemd 使用者管理員與 linger 採模擬，未測真實 VM 的開機常駐及 OAuth。Windows 與 Linux 桌面尚未做完整 GUI 實機驗證。
+
+## 查證來源
+
+- [OpenAI 對 dot 雲端電腦與狀態保存的說明](https://learn.chatgpt.com/docs/dots/computers-and-apps)
+- [OpenAI 授權與 Host ID 格式](https://developers.openai.com/siwc/token-sharing-open-source)、[註冊與登入](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)、[官方範例](https://learn.chatgpt.com/cookbook/articles/sign-in-with-chatgpt)
+- [模型清單與串流推論](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)、[能力限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)、[錯誤處理](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery)
+- [個人方案的應用用量及 Credits 控制](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites)、[工作階段管理](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)、[使用條款](https://openai.com/policies/terms-of-use/)
