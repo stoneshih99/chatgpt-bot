@@ -1,18 +1,19 @@
 """Native installer. Credentials and host verification stay with OpenSSH."""
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 from threading import Event
 
-from PySide6.QtCore import QLibraryInfo, Qt, QThread, QTranslator, QUrl, Signal
+from PySide6.QtCore import QLibraryInfo, Qt, QThread, QThreadPool, QTranslator, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtSvgWidgets import QSvgWidget
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QApplication, QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
     QProgressBar, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from . import install
+from . import install, maintenance
 
 HERE = Path(__file__).resolve().parent
 ART = HERE / "art"
@@ -154,6 +155,197 @@ class Choice(QPushButton):
         self.dot.style().polish(self.dot)
 
 
+class Maintenance(QDialog):
+    completed = Signal(str, object, str)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("Doremi 本機維護")
+        self.setObjectName("maintenance")
+        self.setMinimumWidth(560)
+        self.release = None
+        self.checking = False
+        self.busy = False
+        self.completed.connect(self.complete)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(28, 24, 28, 24)
+        layout.setSpacing(12)
+        layout.addWidget(label("本機備份與還原", "choiceTitle"))
+        layout.addWidget(label("只處理這個安裝資料夾的工作台資料，不含登入與裝置身分。"
+                               "備份未加密，請妥善保管。", "sub", wrap=True))
+        data = row()
+        self.save = button("建立備份", self.backup)
+        self.load = button("還原備份", self.restore)
+        data.addWidget(self.save)
+        data.addWidget(self.load)
+        data.addStretch()
+        layout.addLayout(data)
+        layout.addSpacing(12)
+        layout.addWidget(label("本機程式更新", "choiceTitle"))
+        self.current = label("", "field")
+        layout.addWidget(self.current)
+        self.notice = label("可從 GitHub 檢查最新正式版本，或選擇本機安裝包。", "sub", wrap=True)
+        self.notice.setMinimumHeight(42)
+        layout.addWidget(self.notice)
+        actions = row()
+        self.retry = button("檢查版本", self.check)
+        self.choose = button("選擇本機安裝包", self.from_file)
+        self.apply = button("一鍵更新", self.from_github, "primary")
+        for b in (self.retry, self.choose, self.apply):
+            actions.addWidget(b)
+        layout.addLayout(actions)
+        self.auto = QCheckBox("下次開啟安裝程式時，自動安裝較新的 GitHub 正式版")
+        self.auto_file = install.ROOT / "runtime/auto-update"
+        self.auto_check = False
+        try:
+            self.auto.setChecked(self.auto_file.resolve() == self.auto_file and
+                                 self.auto_file.read_bytes() == b"enabled")
+        except OSError:
+            self.auto.setChecked(False)
+        self.auto.clicked.connect(self.set_auto_update)
+        layout.addWidget(self.auto)
+        self.message = label("", "field", wrap=True)
+        self.message.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(self.message)
+        footer = row()
+        footer.addStretch()
+        self.back = button("返回安裝程式", self.reject)
+        footer.addWidget(self.back)
+        layout.addLayout(footer)
+        self.refresh()
+
+    def set_auto_update(self, enabled):
+        if enabled and QMessageBox.question(self, "啟用自動更新",
+                "之後開啟此安裝程式時，將自動下載並安裝 GitHub 正式版，"
+                "不再逐次詢問。更新會驗證 SHA-256 並保留原程式及資料。要繼續嗎？",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            self.auto.setChecked(False)
+            return
+        try:
+            if self.auto_file.resolve() != self.auto_file:
+                raise ValueError("更新設定不可使用連結。")
+            if enabled:
+                self.auto_file.parent.mkdir(mode=0o700, exist_ok=True)
+                with self.auto_file.open("xb") as f:
+                    f.write(b"enabled")
+            else:
+                self.auto_file.unlink(missing_ok=True)
+        except (ValueError, OSError) as exc:
+            self.auto.setChecked(not enabled)
+            self.message.setText(f"無法儲存更新設定。{exc}")
+
+    def check_on_launch(self):
+        self.auto_check = self.auto.isChecked() and self.auto.isEnabled()
+        self.check()
+
+    def refresh(self):
+        self.auto.setEnabled(not self.busy and not (install.ROOT / ".git").exists())
+        self.retry.setEnabled(not self.busy and not self.checking)
+        self.apply.setEnabled(not self.busy and not self.checking and self.release is not None)
+        for item in (self.save, self.load, self.choose, self.back):
+            item.setEnabled(not self.busy)
+        self.save.setEnabled(not self.busy and (install.ROOT / "runtime/state.sqlite3").is_file())
+        try:
+            self.current.setText("目前版本  " + maintenance.current_version())
+        except (OSError, ValueError):
+            self.current.setText("無法讀取本機版本，請確認安裝包是否完整。")
+
+    def reject(self):
+        if not self.busy:
+            super().reject()
+
+    def check(self):
+        if not self.checking:
+            self.checking = True
+            self.notice.setText("正在向 GitHub 查詢公開版本…")
+            self.run_job("check", maintenance.check_release)
+
+    def run_job(self, kind, action):
+        if kind != "check":
+            self.busy = True
+            self.message.setText("正在處理，請保留這個視窗…")
+        self.refresh()
+
+        def run():
+            try:
+                result = action()
+            except Exception as exc:
+                self.completed.emit(kind, None, str(exc) if isinstance(exc, (OSError, ValueError, RuntimeError))
+                                    else "無法完成操作，請確認選擇的是完整檔案。")
+            else:
+                self.completed.emit(kind, result, "")
+
+        QThreadPool.globalInstance().start(run)
+
+    def complete(self, kind, result, error):
+        if kind == "check":
+            auto, self.auto_check = self.auto_check, False
+            self.checking = False
+            self.release = result
+            self.notice.setText(error or (f"可更新至 {result.version}。更新前會先保留舊程式和資料。"
+                                        if result else "目前沒有較新的正式版本。"))
+            self.parent().maintenance_button.setText("本機維護 · 有更新" if result else "本機維護")
+            if (auto and result and self.auto.isChecked() and not self.busy and not self.parent().worker
+                    and self.parent().isVisible() and not QApplication.activeModalWidget()):
+                self.open()
+                self.run_job("update", lambda: maintenance.install_release(result))
+                return
+        else:
+            self.busy = False
+            if error:
+                self.message.setText("未完成。" + error)
+            elif kind == "backup":
+                self.message.setText(f"已建立備份，請妥善保管。\n{result}")
+            elif kind == "restore":
+                self.message.setText("已還原本機資料。排程已停用，原有核准不會沿用。"
+                                     + (f"\n還原前的資料保留於 {result}" if result else ""))
+                self.parent().select()
+            else:
+                QMessageBox.information(self, "已更新本機程式",
+                    f"舊版已保留於 {result}\n\n請重新開啟安裝程式，再啟動工作台。")
+                self.accept()
+                self.parent().close()
+                return
+        self.refresh()
+
+    def backup(self):
+        name = datetime.now().strftime("Doremi-%Y%m%d-%H%M%S.sqlite3")
+        path, _ = QFileDialog.getSaveFileName(self, "將未加密備份存至私人位置", str(Path.home() / name),
+                                               "SQLite (*.sqlite3)")
+        if path:
+            output = Path(path)
+            if output.suffix.lower() != ".sqlite3":
+                output = Path(path + ".sqlite3")
+            self.run_job("backup", lambda: maintenance.backup(output))
+
+    def confirm(self, title, detail):
+        return QMessageBox.question(self, title, detail, QMessageBox.Yes | QMessageBox.No,
+                                    QMessageBox.No) == QMessageBox.Yes
+
+    def restore(self):
+        path, _ = QFileDialog.getOpenFileName(self, "選擇自己的備份", "", "SQLite (*.sqlite3)")
+        if path and self.confirm("確認還原本機資料",
+                "將以所選備份取代目前的 Bot、記憶、對話與任務等資料，並停用排程及作廢舊核准。"
+                "現有資料會先另存於 runtime/backups。\n\n只還原自己信任的備份。確定繼續嗎？"):
+            self.run_job("restore", lambda: maintenance.restore(Path(path)))
+
+    def from_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, "選擇 Doremi 安裝包", "", "ZIP (*.zip)")
+        if not path:
+            return
+        sha, accepted = QInputDialog.getText(self, "確認本機更新",
+            "請貼上從可信發布者另行取得的 SHA-256。按下確定後將驗證並安裝新版。")
+        if accepted:
+            self.run_job("update", lambda: maintenance.install_zip(Path(path), sha))
+
+    def from_github(self):
+        release = self.release
+        if release and self.confirm("確認更新本機程式",
+                f"下載並驗證 GitHub 正式版 {release.version}，再更新這個安裝資料夾？\n"
+                "舊程式與資料會保留於 runtime/backups，請勿同時啟動其他安裝視窗。"):
+            self.run_job("update", lambda: maintenance.install_release(release))
+
+
 class Installer(QWidget):
     def __init__(self):
         super().__init__()
@@ -172,6 +364,9 @@ class Installer(QWidget):
         top.addWidget(art("brand", 32, 32))
         top.addWidget(label("Doremi", "brand"))
         top.addStretch()
+        self.maintenance = Maintenance(self)
+        self.maintenance_button = button("本機維護", self.maintenance.open, "help")
+        top.addWidget(self.maintenance_button)
         top.addWidget(button("安裝說明", self.help, "help"))
         layout.addLayout(top)
         layout.addSpacing(24)
@@ -301,6 +496,7 @@ class Installer(QWidget):
         self.bar.show()
         self.detail.setText("如需核對主機或輸入密碼，請依啟動視窗的 SSH 提示操作。" if target
                             else "首次安裝需要下載相依套件，請保持網路連線。")
+        self.maintenance_button.setEnabled(False)
         self.pages.setCurrentIndex(1)
         self.action.hide()
         self.cancel_button.hide()
@@ -353,6 +549,8 @@ class Installer(QWidget):
             self.fail(worker.error)
 
     def show_form(self):
+        self.maintenance.refresh()
+        self.maintenance_button.setEnabled(True)
         self.pages.setCurrentIndex(0)
         self.stop_button.hide()
         self.open_button.hide()
@@ -365,6 +563,9 @@ class Installer(QWidget):
         self.error.show()
 
     def closeEvent(self, event):
+        if self.maintenance.busy:
+            event.ignore()
+            return
         if self.worker:
             event.ignore()
             text = "關閉視窗將中斷 SSH 通道，已啟用的 VM 服務會保留。" if self.worker.target else "關閉視窗將結束本機安裝或服務，已儲存的資料會保留。"
@@ -384,4 +585,5 @@ if __name__ == "__main__":
         app.installTranslator(translator)
     window = Installer()
     window.show()
+    window.maintenance.check_on_launch()
     sys.exit(app.exec())

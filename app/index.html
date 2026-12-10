@@ -62,7 +62,9 @@ dialog{max-width:min(90vw,420px);border:1px solid #cbd9d0;border-radius:18px;pad
 {% if r.response_id %}回覆 ID　{{r.response_id}}<br>{% endif %}
 本機請求 ID　{{r.client_request_id}}</code></section>
 {% endfor %}
-{% if s.status == 'READY' %}
+{% if s.stopped %}
+<section><p>工作台已全域停止。請返回工作台解除停止後再測試。</p></section>
+{% elif s.status == 'READY' %}
 <section>
 <div class="row"><h2>第 {{1+s.results|length}} 次測試 · {{'Engineer' if s.results else 'Research'}}</h2>
 <a target="_blank" rel="noreferrer" href="https://chatgpt.com/settings/usage">查看官方用量 ↗</a></div>

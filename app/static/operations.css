@@ -1,0 +1,35 @@
+.work-nav{grid-template-columns:1fr 1fr;gap:4px}
+.work-nav button{font-size:13px;gap:6px;padding:9px 6px;white-space:nowrap;position:relative}
+.work-nav svg{height:16px;width:16px}
+#pending-count,#unread-count{font-size:10px;position:absolute;top:0;right:0;padding:0 4px}
+#roster{min-height:105px}
+.ops{max-width:850px;margin:auto}
+.ops-head,.ops-row,.ops-footer,.ops-controls{display:flex;align-items:center;gap:12px;justify-content:space-between}
+.ops-head{margin:0 0 24px;color:var(--muted)}
+.ops-head h2{color:var(--ink);margin-bottom:4px}
+.ops-head .solid,.ops-controls{flex:none}
+.ops-row{border:1px solid var(--line);border-radius:15px;padding:20px;margin-bottom:12px;align-items:start}
+.ops-row h2{font-size:16px;margin:4px 0}
+.ops-row p,.ops-row details{font-size:13px;color:var(--muted)}
+.ops-row summary{cursor:pointer;margin-top:10px}
+.ops-row .ops-mode,.ops-controls button,.ops-row details button,.ops-footer button:first-child{color:var(--green)}
+.ops-controls{flex-direction:column;gap:6px}
+.ops-controls button{background:var(--pale)}
+.room-link{width:100%;text-align:left;justify-content:start;align-items:center}
+.room-link>span{border-radius:12px;background:var(--pale);color:var(--green);padding:13px}
+.round{margin-top:15px;border-bottom:1px solid var(--line)}
+.speech{width:fit-content;max-width:92%;margin:12px 0;padding:14px 18px;border-radius:16px;background:var(--side)}
+.speech b{color:var(--green);font-size:13px}
+.speech p{white-space:pre-wrap;line-height:1.75;margin-top:4px}
+.speech.mine{margin-left:auto;background:var(--pale)}
+.room-send{position:sticky;bottom:0;padding:18px 0;background:white;text-align:right}
+.ops-footer{flex-wrap:wrap;justify-content:start;margin-bottom:12px}
+.task-report button{margin-top:14px}
+@media(max-width:1100px) and (min-width:681px){.work-nav button{font-size:12px;padding:10px 4px;gap:4px}}
+@media(max-width:680px){.ops-row,.ops-head{flex-wrap:wrap;padding:14px}.ops-head{padding:0}.ops-controls{flex-direction:row}}
+
+#unread-count{font-weight:600;background:var(--green);color:white;border-radius:8px}
+#global-stop{color:#9a3b35}
+.stopped #global-stop{background:#fee8e5;color:#972f25}
+#stop-banner{background:#fff4ee;color:#8b3728;padding:8px 20px;text-align:center;font-size:13px}
+#stop-banner button{color:inherit;font-weight:600;text-decoration:underline;padding:4px}

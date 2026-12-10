@@ -10,7 +10,10 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader
 
+from . import limits
 from .api import workspace_routes
+from .control import ensure_open
+from .operations import monitor
 from .subscription import Blocked, SubscriptionCheck, save_json
 
 PORT = 8751
@@ -28,19 +31,23 @@ def create_app(root, transport=None):
 
     @asynccontextmanager
     async def lifespan(app):
+        scheduler = asyncio.create_task(monitor(app.state.tick))
         try:
             yield
         finally:
+            scheduler.cancel()
+            await asyncio.gather(scheduler, return_exceptions=True)
             jobs = list(running.values())
             for job in jobs:
-                job.cancel()
+                job.cancel('shutdown')
             await asyncio.gather(*jobs, return_exceptions=True)
             await check.sign_out()
             await http.aclose()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.check = check
-    app.include_router(workspace_routes(root / "state.sqlite3", check, lock, running))
+    router, app.state.tick = workspace_routes(root / "state.sqlite3", check, lock, running)
+    app.include_router(router)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
     @app.middleware("http")
@@ -103,12 +110,29 @@ def create_app(root, transport=None):
                 check.profile["welcomed"] = True
                 save_json(check.registration, check.profile)
             elif action == "probe":
+                ensure_open(check)
                 model = form.get("model")
                 if (check.status != "READY" or model not in check.models
                         or form.get("credits") != "off" or form.get("purchase") != "off"
                         or form.get("step", "1") != str(1 + len(check.results))):
                     raise HTTPException(403, "尚未滿足測試條件，或此步驟已送出。請回到首頁確認。")
-                await perform(check.probe(model))
+                async def probe():
+                    if not check.stopped:
+                        path = root / "state.sqlite3"
+                        try:
+                            rid, = limits.reserve(path, [None])
+                        except Blocked as exc:
+                            raise HTTPException(409, exc.reason) from exc
+                        usage = await perform(check.probe(model))
+                        limits.report(path, rid, usage)
+
+                job = running["probe"] = asyncio.create_task(probe())
+                try:
+                    await job
+                except asyncio.CancelledError:
+                    raise HTTPException(409, "訂閱測試已停止，先前使用量請至官方頁面確認。")
+                finally:
+                    running.pop("probe", None)
             else:
                 raise HTTPException(403, "請回到首頁確認狀態。")
             return RedirectResponse("/" if form.get("workspace") else "/subscription", 303)

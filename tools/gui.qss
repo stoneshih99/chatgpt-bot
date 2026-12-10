@@ -1,5 +1,5 @@
 QWidget { color: #1c312a; font-size: 14px; }
-QWidget#installer { background: #fafbf9; }
+QWidget#installer, QDialog#maintenance { background: #fafbf9; }
 QLabel { background: transparent; }
 QLabel#brand { font-size: 20px; font-weight: 700; }
 QLabel#caption { color: #62736b; font-size: 13px; }

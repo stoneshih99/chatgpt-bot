@@ -1,0 +1,40 @@
+.lib{max-width:960px;margin:auto}
+.lib .scopes{grid-template-columns:repeat(5,minmax(0,1fr));max-width:590px;margin:0 0 24px}
+.lib-export{margin-top:12px;background:var(--pale);padding:12px;border-radius:10px;color:var(--green)}
+.lib-export code{display:block;margin-top:4px;user-select:all;font-size:12px}
+.lib-tools,.lib-list li,.lib-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.lib-tools{justify-content:space-between;margin-bottom:16px}
+.lib-tools p,.lib-note,.lib-empty{color:var(--muted)}
+.lib-tools p{flex:1 1 260px}
+.lib-tools select{max-width:min(100%,360px)}
+.lib-list{list-style:none;padding:0;margin:18px 0;border-top:1px solid var(--line)}
+.lib-list li{border-bottom:1px solid var(--line);padding:16px 2px;gap:14px}
+.lib-list li>div:not(.lib-actions){min-width:0;flex:1 1 150px}
+.lib-list small{display:block;margin-top:3px}
+.lib-actions{gap:3px}
+.lib-actions button,.lib-tools button{font-size:13px}
+.lib-actions button:not(.danger,.solid){color:var(--green)}
+.lib-empty{max-width:360px;margin:clamp(42px,12vh,120px) auto;text-align:center;line-height:1.85}
+.lib-empty svg{width:32px;height:32px;color:var(--green);margin-bottom:10px}
+.lib-empty button{color:var(--green);margin-top:12px}
+@media(max-width:560px){.lib .scopes{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:600px){
+  .lib-list .lib-actions{flex-basis:100%;margin-left:-8px}
+  .lib-list li{gap:7px}
+  .lib-list .lib-actions button{padding:6px 8px}
+}
+#grok-import{max-width:760px}
+.grok-block{border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-bottom:16px}
+.grok-block h2,.grok-block h3{font-size:16px}
+.grok-block p{margin:8px 0 12px;color:#53635c;white-space:pre-wrap}
+.grok-block textarea{width:100%;font-size:13px;line-height:1.6;background:#fafcfb;margin:10px 0}
+.grok-block .lib-tools{margin:10px 0;gap:7px}
+.grok-block summary{cursor:pointer;color:var(--green);font-size:13px}
+.grok-block .error{color:var(--danger)}
+.grok-block .grok-warn{padding:9px 12px;background:#fff5e4;color:#89511f;border-radius:8px}
+.grok-row{border-top:1px solid var(--line);padding:13px 0}
+.grok-row summary{font-weight:600;font-size:14px}
+.grok-row small{display:inline-block;font-weight:400;margin-left:10px}
+.grok-row p{margin:9px 0 0 16px;font-size:13px}
+#grok-confirm label{display:flex;gap:8px;align-items:flex-start;margin:12px 0}
+@media(max-width:560px){.grok-block{padding:14px}.grok-block .lib-tools{align-items:stretch}.grok-row small{display:block;margin-left:16px}}

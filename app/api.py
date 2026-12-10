@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import Field, StrictBool
 
-from . import workspace as ws
+from . import actions, control, desks, grok, library, limits, notifications, operations, tasks, workspace as ws
 from .subscription import Blocked
 
 
@@ -22,10 +22,18 @@ class Delete(ws.Input):
     confirm: str
 
 
-class Turn(ws.Input):
+class ModelChoice(ws.Input):
+    model: str = Field(min_length=1, max_length=160)
+
+
+class BotModel(ws.Input):
+    model: str = Field(max_length=160)
+
+
+class Turn(ModelChoice):
     turn_id: UUID
     text: str = Field(min_length=1, max_length=12000)
-    model: str = Field(min_length=1, max_length=160)
+    project: str | None = Field(default=None, max_length=60)
 
 
 def workspace_routes(path, check, lock, running):
@@ -45,16 +53,46 @@ def workspace_routes(path, check, lock, running):
     @router.get("/bots")
     async def roster():
         with ws.connect(path) as db:
-            bots = [dict(b) for b in db.execute("""SELECT id,name,role,group_name,pinned,is_primary,status
+            bots = [dict(b) for b in db.execute("""SELECT id,name,role,group_name,project,pinned,is_primary,status,preferred_model
                        FROM bots ORDER BY is_primary DESC,pinned DESC,rowid""")]
-        return {"bots": bots, "signed_in": authorized(), "enabled": authorized() and check.enabled,
-                "models": check.models if authorized() else {}, "status": check.status,
+            projects = [r[0] for r in db.execute("""SELECT project FROM bots WHERE project<>''
+                        UNION SELECT project FROM shared_memories WHERE project<>'' ORDER BY project""")]
+            pending = db.execute("SELECT count(*) FROM tasks WHERE status NOT IN ('completed','cancelled')").fetchone()[0]
+            unread = notifications.unread(db)
+            scheduled = db.execute("SELECT min(due) FROM routines WHERE enabled=1").fetchone()[0]
+            signed_in = authorized()
+            models = check.models if signed_in else {}
+            selected = ws.current_model(db,models)
+        return {"stopped": check.stopped, "unread": unread, "next_due": scheduled, "pending_tasks": pending, "bots": bots, "projects": projects, "signed_in": signed_in, "enabled": signed_in and check.enabled,
+                "models": models, "current_model": selected, "status": check.status,
                 "account": check.email, "session": bool(check.refresh or check.access),
                 "reason": check.detail if check.status.startswith("BLOCKED") else "",
                 "running": next(iter(running), None)}
 
+    @router.post("/model")
+    async def choose_model(data: ModelChoice):
+        if not authorized():
+            raise HTTPException(403, "請先連接 ChatGPT，再選擇模型。")
+        if data.model not in check.models:
+            raise HTTPException(422, "此模型目前無法使用，請重新選擇。")
+        with ws.connect(path) as db:
+            db.execute("INSERT OR REPLACE INTO model_preference(id,model) VALUES(1,?)", (data.model,))
+        return {"current_model": data.model}
+
+    @router.post("/bots/{bot_id}/model")
+    async def choose_bot_model(bot_id: str, data: BotModel):
+        if not authorized():
+            raise HTTPException(403, "請先連接 ChatGPT，再選擇模型。")
+        if data.model and data.model not in check.models:
+            raise HTTPException(422, "此模型目前無法使用，請重新選擇。")
+        with ws.connect(path) as db:
+            ws.editable(db, bot_id)
+            db.execute("UPDATE bots SET preferred_model=? WHERE id=?", (data.model,bot_id))
+        return {"preferred_model": data.model}
+
     @router.post("/enable")
     async def enable(data: Controls):
+        control.ensure_open(check)
         if not authorized() or not (data.credits and data.purchase):
             raise HTTPException(403, "尚未確認有效授權及費用設定。")
         check.enabled = True
@@ -69,11 +107,10 @@ def workspace_routes(path, check, lock, running):
     async def detail(bot_id: str):
         with ws.connect(path) as db:
             bot = ws.find(db, bot_id)
-            memories = [dict(m) for m in db.execute(
-                "SELECT * FROM memories WHERE bot_id=? ORDER BY rowid DESC", (bot_id,))]
+            layers = ws.memory_layers(db, bot)
             turns = [dict(t) for t in db.execute(
                 "SELECT * FROM turns WHERE bot_id=? ORDER BY rowid", (bot_id,))]
-        return {"bot": bot, "memories": memories, "turns": turns}
+        return {"bot": bot, **layers, "turns": turns}
 
     @router.post("/bots/{bot_id}")
     async def edit(bot_id: str, patch: ws.Update):
@@ -88,7 +125,7 @@ def workspace_routes(path, check, lock, running):
             name, number = base, 2
             while db.execute("SELECT 1 FROM bots WHERE name=?", (name,)).fetchone():
                 name, number = f"{base} {number}", number + 1
-            return ws.insert(db, dict(bot, name=name))
+            return ws.insert(db, dict(bot, name=name, project=""))
 
     @router.post("/bots/{bot_id}/delete")
     async def delete(bot_id: str, data: Delete):
@@ -110,12 +147,9 @@ def workspace_routes(path, check, lock, running):
             return ws.save_memory(db, bot_id, data, mid)
 
     @router.post("/bots/{bot_id}/memories/{mid}/delete")
-    async def remove_memory(bot_id: str, mid: str):
+    async def remove_memory(bot_id: str, mid: str, data: ws.MemoryTarget = ws.MemoryTarget()):
         with ws.connect(path) as db:
-            ws.editable(db, bot_id)
-            if not db.execute("DELETE FROM memories WHERE bot_id=? AND id=?", (bot_id, mid)).rowcount:
-                raise HTTPException(404, "找不到這則記憶。")
-            return {"deleted": mid}
+            return ws.remove_memory(db, bot_id, data, mid)
 
     @router.post("/turns/{turn_id}/stop")
     async def stop(turn_id: str):
@@ -128,12 +162,9 @@ def workspace_routes(path, check, lock, running):
 
     @router.post("/bots/{bot_id}/chat")
     async def chat(bot_id: str, turn: Turn):
-        if not authorized() or not check.enabled or turn.model not in check.models:
-            raise HTTPException(403, "請先確認登入、可用模型與費用保護。")
-        if lock.locked() or running:
-            raise HTTPException(409, "已有一項工作執行中，請等候或先停止。")
+        tasks.ensure_available(check, authorized, lock, running, turn.model)
         with ws.connect(path) as db:
-            body = ws.prepare_turn(db, bot_id, turn)
+            body = ws.prepare_turn(db, bot_id, turn, check.models)
 
         tid = str(turn.turn_id)
         queue = asyncio.Queue()
@@ -143,17 +174,31 @@ def workspace_routes(path, check, lock, running):
             status = "interrupted"
             try:
                 async with lock, asyncio.timeout(180):
+                    if check.stopped:
+                        raise asyncio.CancelledError
+                    check.trace = {}
+                    rid, = limits.reserve(path, [bot_id])
+                    checkpoint = 0
                     async for event in check.stream(body):
                         if "delta" in event:
                             pieces.append(event["delta"])
+                            if time.monotonic() >= checkpoint:
+                                with ws.connect(path) as db:
+                                    db.execute("UPDATE turns SET reply=? WHERE id=? AND status='running'",
+                                               ("".join(pieces), tid))
+                                checkpoint = time.monotonic()+1
                             queue.put_nowait(event)
                         else:
                             usage = event["tokens"]
+                            limits.report(path, rid, usage)
                     if not "".join(pieces).strip():
                         raise Blocked("BLOCKED_ENVIRONMENT", "未收到文字回覆。")
                     status = "completed"
-            except asyncio.CancelledError:
-                status, error = "cancelled", "已停止接收回覆，未自動重送。"
+            except asyncio.CancelledError as exc:
+                if exc.args == ("shutdown",):
+                    status, error = "interrupted", "服務已停止，未自動重送。"
+                else:
+                    status, error = "cancelled", "已停止接收回覆，未自動重送。"
             except Blocked as exc:
                 status, error = exc.status, exc.reason
                 if status in ("BLOCKED_AUTH", "BLOCKED_QUOTA"):
@@ -177,4 +222,13 @@ def workspace_routes(path, check, lock, running):
         running[tid] = asyncio.create_task(run())
         return StreamingResponse(stream(), media_type="application/x-ndjson")
 
-    return router
+    limits.routes(router, path)
+    library.routes(router, path)
+    grok.routes(router, path)
+    tasks.routes(router, path, check, authorized, lock, running)
+    actions.routes(router, path, check, authorized, lock, running)
+    tick = operations.routes(router, path, check, authorized, lock, running)
+    desks.routes(router, path)
+    notifications.routes(router, path)
+    control.routes(router, path, check, running)
+    return router, tick

@@ -24,6 +24,7 @@ class Provider:
     def __init__(self, key):
         self.key = key
         self.requests = []
+        self.replies = []
         self.scope = SCOPE
         self.claims = {}
         self.status = 200
@@ -63,7 +64,9 @@ class Provider:
         body = json.loads(req.content)
         assert body["stream"] is True and body["store"] is False
         assert body["model"] == "example"
-        text = body["input"][-1]["content"].split()[-1]
+        text = self.replies.pop(0) if self.replies else body["input"][-1]["content"].split()[-1]
+        if isinstance(text, int):
+            return httpx.Response(text, json={"error":"fixture"})
         events = [{"type": "response.output_text.delta", "delta": text},
                   {"type": self.event, "response": {"status": "completed", "id": "resp_demo", "usage": {"total_tokens": 8}}}]
         headers = {"content-type": "text/event-stream"}

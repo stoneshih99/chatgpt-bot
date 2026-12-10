@@ -10,9 +10,13 @@
                                           Doremi → runtime/
 ```
 
-服務可以在 SSH 中斷後持續執行。ChatGPT 授權僅存於程序記憶體，重開機、服務重啟或授權逾期後需重新登入。這一版沒有無人值守推論或排程。
+服務可以在 SSH 中斷後持續執行。ChatGPT 授權僅存於程序記憶體，重開機、服務重啟或授權逾期後需重新登入。已手動啟動的[協作任務](../README.md#任務看板與委派)可在服務和授權仍有效時繼續。中斷 SSH 通道不等於取消任務。服務重啟後不會自動重送。已啟用的[定時排程](COLLABORATION.md#定時排程)仍會建立待辦，但自動執行須重新授權。
+
+**本機與 VM 的工作台使用相同網址，但資料分開保存。** 透過 SSH 通道連線時，Bot、專案、三層記憶、對話、協作任務、群聊、排程、資源庫、工具申請和活動紀錄儲存在 VM 的 `~/chatgpt-bot/runtime/state.sqlite3`。即使使用同一個 ChatGPT 帳號，全域記憶也只適用於目前連線的工作台。
 
 **目前驗證範圍**　已在隔離的 Ubuntu 環境測試安裝、SSH 轉送、斷線重連與程式重啟，並檢查服務範本。實際雲端 VM 的開機自啟、登出後常駐與 ChatGPT 授權請依第 4 步驗收。
+
+[用量管理](../README.md#用量管理)的計數及上限儲存在 VM，與其他安裝分開。每日依台灣時間 00:00 重算，即使 VM 使用 UTC 也一樣。主機重啟後，從「任務看板」的「需處理」核對[中斷的工作](COLLABORATION.md#暫停與中斷復原)。
 
 ## 圖形化部署及重連
 
@@ -102,12 +106,16 @@ ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:8751:127.0.0.1:8751 user@vm.exa
 
 ### 先驗證常駐，再嘗試模型登入
 
-1. 新增一個測試 Bot。關閉網頁，點「中斷連線」（手動啟動時按 Ctrl+C），確認已登出其他 VM 終端機。
-2. 稍後重新建立通道，重新開啟工作台，確認測試 Bot 仍在。可在 VM 比對斷線前後的 `systemctl --user show doremi.service -p MainPID -p ActiveEnterTimestamp`，確認是否重啟。單靠資料存在無法判斷服務是否一直執行。
+1. 新增一個測試 Bot，點「記憶」，確認範圍為「私人記憶」，儲存一則不含機密的測試文字。若要檢查跨 Bot 共用，可依[三層記憶範例](../README.md#讓兩個-bot-共用專案記憶)操作。關閉網頁，點「中斷連線」（手動啟動時按 Ctrl+C），確認已登出其他 VM 終端機。
+2. 稍後重新建立通道，重新開啟工作台，確認測試 Bot 和私人記憶仍在，其他 Bot 的「私人」分頁看不到該則文字。可在 VM 比對斷線前後的 `systemctl --user show doremi.service -p MainPID -p ActiveEnterTimestamp`，確認是否重啟。單靠資料存在無法判斷服務是否一直執行。
 3. 若你能安排維護時段，重開 VM 後再驗證服務能自動啟動、Bot 保留且模型呈登出狀態。不要為測試中斷現有工作。
 4. 依[工作台使用說明](../README.md#使用工作台)登入。保持通道暢通，讓瀏覽器回到 `http://127.0.0.1:8751/auth/callback`。勿複製回呼網址或登入資料給他人。只有回到工作台、看到自己的帳號及可選模型，才表示這次登入成功。送出訊息前仍要核對用量設定。
 
 **授權驗證範圍**　這裡使用 SSH 轉送本機瀏覽器的回呼，由 VM 上的程式開始並完成授權。此方式仍需在目標 VM 實測。OpenAI 的[自管 VM 文件](https://developers.openai.com/siwc/token-sharing-open-source/self-hosted-vms)另述憑證移轉與自動更新流程，本版尚未實作。若官方授權未通過，請保留停用或改用本機版，勿搬移其他安裝的登入檔。每個安裝主機會建立自己的[主機識別碼](https://developers.openai.com/siwc/token-sharing-open-source)。
+
+連線至 VM 工作台並登入後，在左側選擇工作台預設模型，也可在「Bot 詳情」[為個別 Bot 指定模型](../README.md#選擇目前模型)。兩種設定都儲存在 VM，與個人電腦上的本機安裝分開。
+
+連線至 VM 工作台後，也能使用[「Grok 匯入」](LIBRARY.md#從-grok-bot-匯入)。檔案由個人電腦的瀏覽器選取，預覽內容會經 SSH 通道交給 VM 處理。確認後資料保存在 VM 的工作台，與本機安裝分開。
 
 ## 維護與排錯
 
@@ -124,7 +132,15 @@ ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:8751:127.0.0.1:8751 user@vm.exa
 
 - **通道無法建立**　檢查本機 8751 是否被占用，以及 SSH 是否允許本機轉送。若主機政策禁止轉送，請聯絡管理員或使用本機版。
 - **通道已開，網頁仍無法連線**　回到 VM 重做第 3 步的 HTTP 檢查。若服務啟動失敗，檢查安裝路徑、虛擬環境及日誌。請勿同時手動啟動第二份服務。
-- **更新與還原**　依[備份說明](../README.md#資料與備份)先停機。更新後若服務範本有變更，重新安裝範本並執行 `systemctl --user daemon-reload`，再啟動及驗證。
+- **本機已更新，VM 仍只有私人記憶**　「部署或連線」會保留已安裝的遠端版本。請先備份 VM 上的資料，再更新 VM 程式。不要用本機的 `runtime/` 覆蓋 VM 資料。
+
+## 維護遠端資料
+
+[通知中心](NOTIFICATIONS.md)及[全域停止](../README.md#停止與恢復工作)作用於連線中的 VM。批次停止後可以關閉 SSH 通道，重連時仍會保留停止狀態。工作區「匯出至主機」會在 VM 的 `~/chatgpt-bot/runtime/workspaces/` 建立副本，請另行管理。選用的[Codex 程式審查](CODEX_REVIEW.md)需要 VM 服務的 `PATH` 能找到相容的原生 Linux CLI，與本機是否已安裝無關。
+
+- **備份**　先暫停排程、登出並執行 `systemctl --user stop doremi.service`。將 VM 上的 `~/chatgpt-bot/runtime/state.sqlite3` 備份到只有本人可讀的安全位置。若有 SQLite 日誌殘留，請先正常啟停服務再備份。裝置身分檔與登入紀錄留在 VM 原機。
+- **還原**　停止服務並另存目前資料後，將可信的資料庫備份放回原路徑。手動還原保留備份當時的排程與工具權限，啟動後請核對並撤銷不需要的項目。自動執行授權不會恢復。
+- **更新**　先備份並停機。保留舊版程式與 `runtime/`，用新版的 `app/`、`deploy/`、`pyproject.toml` 及 `uv.lock` 更新原安裝。依前文重新同步相依套件。更新後若服務範本有變更，重新安裝範本並執行 `systemctl --user daemon-reload`，再啟動及驗證。
 - **解除安裝**　先登出、停用服務並備份，再移除自己安裝的 `~/.config/systemd/user/doremi.service`，執行 `systemctl --user daemon-reload`。只在本次為 Doremi 啟用 linger 且其他服務不再需要時，才請管理員停用。刪除 VM 前確認已在 VM 以外安全保存所需資料。
 
 參考 [OpenSSH 本機轉送](https://man.openbsd.org/ssh.1#L)、[systemd 使用者服務](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html)及 [loginctl 使用者常駐設定](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html)。

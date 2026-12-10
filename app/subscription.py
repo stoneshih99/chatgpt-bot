@@ -6,6 +6,7 @@ import os
 import secrets
 import time
 import uuid
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlencode
@@ -44,6 +45,9 @@ def save_json(path: Path, data):
     tmp.replace(path)
 
 
+step_trace = ContextVar("step_trace", default=None)
+
+
 class SubscriptionCheck:
     def __init__(self, root, http, redirect):
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -71,6 +75,7 @@ class SubscriptionCheck:
         self.status = "WAITING_APPROVAL"
         self.detail = "等待你在 OpenAI 官方頁面授權。"
         self.enabled = False
+        self.scheduled_grants = set()
         self.welcome = False
         self.trace = {}
 
@@ -153,6 +158,7 @@ class SubscriptionCheck:
         self.models = {}
         self.email = ""
         self.enabled = False
+        self.scheduled_grants = set()
         self.welcome = False
         self.results = []
         self.csrf = secrets.token_urlsafe()
@@ -195,19 +201,22 @@ class SubscriptionCheck:
         self.status = "CHECKED" if len(self.results) == 2 else "READY"
         self.detail = "回覆符合測試內容。請在官方用量頁核對實際扣抵。"
         self.record(event="response.completed", controls="user_confirmed", **result)
+        return usage
 
     async def stream(self, body):
-        self.trace = {}
+        trace = step_trace.get()
+        if trace is None:
+            self.trace = trace = {}
         headers = self.headers()
-        self.trace["client_request_id"] = str(uuid.uuid4())
-        headers["X-Client-Request-Id"] = self.trace["client_request_id"]
+        trace["client_request_id"] = str(uuid.uuid4())
+        headers["X-Client-Request-Id"] = trace["client_request_id"]
         async with self.http.stream("POST", RESOURCE + "/responses", json=body,
                                     headers=headers) as response:
-            self.trace["request_id"] = response.headers.get("x-request-id")
+            trace["request_id"] = response.headers.get("x-request-id")
             check_response(response)
             async for event in read_stream(response):
                 if "response_id" in event:
-                    self.trace["response_id"] = event["response_id"]
+                    trace["response_id"] = event["response_id"]
                 yield event
 
 

@@ -7,6 +7,17 @@
 <meta name="welcome" content="{{1 if s.welcome else 0}}">
 <title>Doremi ｜ Bot 工作台</title>
 <link rel="stylesheet" href="/static/workspace.css">
+<link rel="stylesheet" href="/static/tasks.css">
+<link rel="stylesheet" href="/static/operations.css">
+<link rel="stylesheet" href="/static/library.css">
+<link rel="stylesheet" href="/static/actions.css">
+<link rel="stylesheet" href="/static/notifications.css">
+<script src="/static/tasks.js" defer></script>
+<script src="/static/operations.js" defer></script>
+<script src="/static/grok.js" defer></script>
+<script src="/static/library.js" defer></script>
+<script src="/static/actions.js" defer></script>
+<script src="/static/notifications.js" defer></script>
 <script src="/static/workspace.js" defer></script>
 </head>
 <body>
@@ -15,11 +26,27 @@
   <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#155843"/><path d="M11 13v10m7-15v20m7-17v14" stroke="#acf0cc" stroke-width="3.4" stroke-linecap="round"/></svg>Doremi
     <button class="icon mobile" data-action="close" aria-label="關閉選單" data-icon="x"></button>
   </div>
+  <div class="current-model">
+    <label for="workspace-model">工作台預設模型</label>
+    <select id="workspace-model" hidden></select>
+    <button id="model-connect" data-action="account" data-icon="link">連接 ChatGPT 後選擇</button>
+  </div>
+  <nav class="work-nav" aria-label="協作">
+    <button data-task-action="board" data-icon="board">任務看板<span id="pending-count" hidden></span></button>
+    <button data-task-action="activity" data-icon="clock">活動紀錄</button>
+    <button data-task-action="rooms" data-icon="rooms">群組聊天</button>
+    <button data-task-action="routines" data-icon="calendar">定時排程</button>
+    <button data-task-action="library" data-icon="book">資源庫</button>
+    <button data-task-action="tools" data-icon="lock">審批中心</button>
+    <button data-task-action="notifications" data-icon="bell">通知中心<span id="unread-count" hidden></span></button>
+    <button id="global-stop" data-action="control" class="danger" data-icon="stop">全域停止</button>
+  </nav>
   <button class="solid new" data-action="new" data-icon="plus">新增 Bot</button>
   <label class="search" data-icon="search"><input type="search" id="search" placeholder="搜尋 Bot" aria-label="搜尋 Bot"></label>
   <nav id="roster" aria-label="Bot 清單"></nav>
   <div class="bottom">
     <button data-action="archive-list" id="archives" data-icon="archive">已封存 <span id="count"></span></button>
+    <button data-action="usage" data-icon="usage">用量管理</button>
     <button data-action="account" id="account" data-icon="user"><span>訂閱設定</span></button>
   </div>
 </aside>
@@ -27,6 +54,7 @@
   <header>
     <button class="icon mobile" data-action="menu" aria-label="開啟 Bot 清單" data-icon="menu"></button>
     <div id="heading"></div>
+    <button type="button" id="delegate" data-task-action="compose" data-icon="delegate" hidden>委派任務</button>
     <button id="panel-btn" class="icon" data-action="panel" data-icon="panel" aria-label="切換 Bot 詳情" title="Bot 詳情"></button>
   </header>
   <div id="chat" tabindex="0" aria-label="對話紀錄"></div>
@@ -35,16 +63,26 @@
     <form id="compose">
       <textarea id="text" rows="2" maxlength="12000" aria-label="訊息" placeholder="輸入訊息…"></textarea>
       <div class="toolbar">
-        <button type="button" data-action="remember" data-icon="book" title="新增私人記憶">記憶</button>
+        <button type="button" data-action="quick-memory" data-icon="book" title="新增記憶，預設為私人">記憶</button>
         <div class="spacer"></div>
         <button type="button" data-action="account" id="connect" data-icon="link">連接 ChatGPT</button>
-        <select id="model" aria-label="選擇模型" hidden></select>
+        <select id="model" aria-label="目前 Bot 的模型" hidden></select>
         <button class="solid" id="send" aria-label="送出訊息" title="送出訊息" data-icon="up"></button>
       </div>
     </form>
     <div class="foot"><span id="mode"></span><span>Enter 送出　Shift + Enter 換行</span></div>
   </div>
 </main>
+<section id="work" aria-label="協作工作台" hidden>
+  <header>
+    <button class="icon mobile" data-action="menu" aria-label="開啟 Bot 清單" data-icon="menu"></button>
+    <button id="work-back" class="icon" data-task-action="back" aria-label="返回" data-icon="back"></button>
+    <h2 id="work-title"></h2>
+    <button class="solid" data-task-action="new" data-icon="plus">新增任務</button>
+  </header>
+  <div id="stop-banner" hidden>已全域停止，排程保持暫停。<button data-action="control">解除停止</button></div>
+  <div id="work-content"></div>
+</section>
 <aside id="details" aria-label="Bot 詳情"></aside>
 <dialog id="modal"><div class="modal-top"><h2></h2><button data-action="dismiss" class="icon" aria-label="關閉" data-icon="x"></button></div><div id="content"></div></dialog>
 <div id="toast" role="alert" hidden></div>
