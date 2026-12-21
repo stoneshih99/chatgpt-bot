@@ -3,7 +3,7 @@ const taskUI=(()=>{
   let route="", task, previousRoute="", projectFilter=null, returnPage="tasks";
   const labels={queued:"待辦",running:"執行中",blocked:"已阻塞",failed:"失敗",interrupted:"已中斷",
     completed:"已完成",cancelled:"已取消",BLOCKED_LOCAL_LIMIT:"本機上限",BLOCKED_AUTH:"授權失效",BLOCKED_QUOTA:"額度受限",BLOCKED_ENVIRONMENT:"連線異常"};
-  const kind={reply:"群組發言",plan:"調度",work:"委派",summary:"彙整",chat:"對話",task:"任務"};
+  const kind={agent:"自主執行",agent_plan:"執行計畫",agent_turn:"模型",tool:"工具",reply:"群組發言",plan:"調度",work:"委派",summary:"彙整",chat:"對話",task:"任務"};
   const priority={high:"高優先",normal:"一般",low:"低優先"};
   const lanes=[["queued","待辦"],["running","執行中"],["attention","需處理"],["completed","已結束"]];
   const esc=value=>escapeHTML(value);
@@ -57,33 +57,42 @@ const taskUI=(()=>{
   }
   function resources(item){
     const r=item.resources, attached=[r.skill,...(r.files||[])].filter(Boolean);
-    const mode=item.room_id?"群組討論 · 依序發言，沿用本群組最近的討論":item.parallel?"獨立步驟可平行執行，最多 2 位":"依序執行";
-    return `<p class="muted">${mode}</p>`+(attached.length?`<p>隨任務送出 · ${attached.map(f=>esc(f.name)+" v"+f.version).join("、")}</p>`:"");
+    const target=r.deliverable;
+    const output=target?.name?`<p>指定交付 · ${esc(target.name)}${target.contains?" · 必須包含「"+esc(target.contains)+"」":""}</p>`:"";
+    const mode=target?"自主執行 · 獨立工作目錄":item.room_id?"群組討論 · 依序發言，沿用本群組最近的討論":item.parallel?"獨立步驟可平行執行，最多 2 位":"依序執行";
+    return `<p class="muted">${mode}</p>`+output+(attached.length?`<p>隨任務送出 · ${attached.map(f=>esc(f.name)+" v"+f.version+(f.private_copy?"（私人副本）":"")).join("、")}</p>`:"");
   }
   function start(){
     const item=task;
     if(state.stopped)return notify("請先解除全域停止。");
     if(!state.enabled){account();return;}
-    const max=item.steps.length===1?item.team.length+1:item.steps.filter(s=>s.status!=="completed").length;
-    dialog(item.attempt?"繼續協作":"開始調度",`
+    const single=item.team.length===1;
+    if(single&&!state.chatgpt_enabled){account();return;}
+    const pending=item.steps.filter(s=>s.status!=="completed"), remaining=new Set(pending.map(s=>s.bot_id));
+    const participants=pending[0]?.kind==="plan"?item.team:item.team.filter(b=>remaining.has(b.id));
+    const max=pending[0]?.kind==="plan"?item.team.length+1:pending.length;
+    const selected=modelFor(state.bots.find(b=>b.id===item.team[0].id));
+    dialog(single?"確認自主執行":item.attempt?"繼續協作":"開始調度",`
       <p class="task-goal">${esc(item.goal)}</p>${resources(item)}
-      ${teamModelField()}
-      <p class="call-limit">這次最多執行 <b>${max} 步</b>，各步驟使用所選方案額度。</p>
-      <p>${item.attempt?"保留已完成的成果。未完成步驟會重新發出請求，先前片段只供查閱，不會送給模型。":"主助理規劃分工，成員交付後由主助理彙整。"}</p>
-      <small>目標、驗收條件、角色設定、全域及專案記憶會傳給所選服務（OpenAI 或 Google）。只將指定的前置成果交給後續成員，不讀取私人記憶或對話。請勿填入機密。</small>`,
-      "確認執行",async()=>{
-        await api("tasks/"+item.id+"/start",{attempt:item.attempt,...selection()});
+      ${single?`<label>${esc(item.team[0].name)} · ChatGPT 模型<select name="model" required>${modelOptions(selected,null,true)}</select></label>`:teamModelField()}
+      ${agentUI.fields(item,participants)}
+      <p class="call-limit">這次最多使用 <b id="max-calls">${max} 次</b>本機請求，依所選方案扣抵。</p>
+      ${item.attempt?"<p>保留已完成的成果。未完成的步驟會從頭執行，請重新核對工具權限。</p>":""}
+      <small>目標、驗收條件、附件、角色設定、全域及專案記憶會傳給所選服務。只將指定的前置成果交給後續成員，不讀取私人記憶或對話。請勿填入機密。</small>`,
+      "確認執行",async data=>{
+        const models=single?{model:data.model}:selection();
+        const agent=permission(models);
+        await api("tasks/"+item.id+"/start",{attempt:item.attempt,...models,agent});
         await load();
       });
-    const remaining=new Set(item.steps.filter(s=>s.status!=="completed").map(s=>s.bot_id));
-    const participants=item.steps.length===1?item.team:item.team.filter(b=>remaining.has(b.id));
-    const selection=bindTeamModels(participants.map(b=>b.id));
+    const selection=single?null:bindTeamModels(participants.map(b=>b.id));
+    const permission=agentUI.bind(item,max);
   }
   function card(t){
     const lane=t.status==="running";
     return `<button class="task-card" data-task-action="view" data-id="${t.id}">
       <span class="task-meta"><span class="task-priority ${t.priority}">${priority[t.priority]}</span>${badge(t.status)}</span>
-      <strong>${esc(t.goal)}</strong><small>${esc(project(t.project))}</small>
+      <strong>${esc(t.goal)}</strong><small>${esc(project(t.project))}${t.team.length===1?" · 自主任務":""}</small>
       <span class="team-row">${t.team.map(b=>avatar(b)).join("")}
       <small>${lane?esc(t.worker||"準備中"):date(t.updated_at)}</small></span>
       ${t.total>1?`<span class="task-progress"><progress max="${t.total}" value="${t.done}"></progress>${t.done} / ${t.total}</span>`:""}
@@ -95,6 +104,7 @@ const taskUI=(()=>{
     const projects=[...new Set(rows.map(t=>t.project))];
     const toolbar=`<div class="board-tools"><div class="lead-row">${avatar(primary)}<div><b>${esc(primary.name)} 調度</b>
       <small>${esc(project(primary.project))} · 依優先順序排列</small></div></div>
+      ${action("agent-new",icon("plus")+"新增自主任務","agent-new")}
       ${rows.length?`<select aria-label="篩選專案" id="project-filter"><option value="">全部專案</option>${projects.map((name,i)=>
         `<option value="${i}" ${name===projectFilter?"selected":""}>${esc(project(name))}</option>`).join("")}</select>`:""}</div>`;
     const cols=lanes.map(([key,label])=>{
@@ -123,14 +133,16 @@ const taskUI=(()=>{
     const done=t.steps.filter(s=>s.status==="completed").length, last=t.steps.at(-1);
     const finished=t.status==="completed", ended=finished||t.status==="cancelled";
     const canStart=!ended&&t.status!=="running";
-    const runLabel=state.stopped?"已全域停止":state.enabled?(t.attempt?"繼續執行":"開始調度"):(state.signed_in?"確認用量設定":"連接 ChatGPT");
+    const single=t.team.length===1;
+    const runLabel=state.stopped?"已全域停止":single&&state.chatgpt_enabled?(t.attempt?"繼續執行":"開始自主執行"):
+      single?(state.chatgpt_signed_in?"確認用量設定":"連接 ChatGPT"):state.enabled?(t.attempt?"繼續執行":"開始調度"):(state.signed_in?"確認用量設定":"連接 ChatGPT");
     const usage=t.events.filter(e=>e.tokens!=null);
     return `<div class="task-layout"><article>
       <div class="task-head"><div class="task-meta">${badge(t.status)}<small>${priority[t.priority]} · ${esc(project(t.project))}</small></div>
       <h2>${esc(t.goal)}</h2>
       ${t.criteria?`<p><b>驗收條件</b>　${esc(t.criteria)}</p>`:""}
-      <p><b>主助理</b>　${esc(t.team[0].name)}</p>
-      <p><b>可委派</b>　${t.team.slice(1).map(b=>esc(b.name)).join("、")}</p>
+      <p><b>${single?"執行 Bot":"主助理"}</b>　${esc(t.team[0].name)}</p>
+      ${single?"":`<p><b>可委派</b>　${t.team.slice(1).map(b=>esc(b.name)).join("、")}</p>`}
       ${resources(t)}
       <p class="muted">本機累計 ${t.requests} 次請求 · <button data-action="usage">用量管理</button></p>
       ${t.room_id?action("rooms","返回群組聊天","",t.room_id):""}
@@ -141,7 +153,8 @@ const taskUI=(()=>{
         ${t.status==="running"?action("pause",icon("pause")+"暫停任務","",t.id):""}
         ${action("cancel",icon("stop")+"取消任務","danger",t.id)}</div>`:""}
       </div>
-      ${finished?`<section class="task-report"><h3>${icon("check")}主助理彙整</h3><p>${esc(last.result)}</p>${action("handoff","送交工具","solid")}</section>`:""}
+      ${finished?`<section class="task-report"><h3>${icon("check")}${single?"自主執行成果":"主助理彙整"}</h3><p>${esc(last.result)}</p>${single?"":action("handoff","送交工具","solid")}</section>`:""}
+      ${agentUI.artifacts(t)}
       <h3 class="step-title">分工與成果 <small>${done} / ${t.steps.length} 步驟${usage.length?" · 已回報 "+usage.reduce((n,e)=>n+e.tokens,0)+" tokens":""}</small></h3>
       ${t.steps.map(s=>{
         const deps=s.depends_on.map(n=>t.steps[n].name).join("、");
@@ -209,6 +222,11 @@ const taskUI=(()=>{
       case "back":return open(route.startsWith("tasks/")?returnPage:route.startsWith("rooms/")?"rooms":"");
       case "chat":return open("",id);
       case "view":returnPage=route;return open("tasks/"+id);
+      case "agent-new":return agentUI.compose(id=>{projectFilter=null;returnPage="tasks";return open("tasks/"+id);});
+      case "artifact":{
+        const file=task.artifacts[Number(id)];
+        return libraryUI.download(file.name,file.text);
+      }
       case "new":return compose();
       case "compose":return compose(text.value.trim());
       case "start":return start();

@@ -243,5 +243,5 @@ const libraryUI=(()=>{
       case "import":return pick(true);
     }
   }
-  return {render,act,options};
+  return {render,act,options,download};
 })();

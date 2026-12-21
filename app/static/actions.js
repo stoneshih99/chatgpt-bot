@@ -47,7 +47,7 @@ const actionsUI=(()=>{
     const top=container.scrollTop;
     container.innerHTML=`<div class="tools-page">
       <div class="tool-line tool-intro"><div><h2>待審批 · ${pending.length}</h2>
-      <p>申請 10 分鐘內有效。核准只執行一次，模型無法自行使用工具。</p></div>
+      <p>申請 10 分鐘內有效。核准只執行一次，自主任務需另行授權。</p></div>
       ${button("new",icon("plus")+"新增申請","","solid")}</div>
       <div class="tools-layout"><section>
         ${pending.map(entry).join("")||`<p class="tools-empty">目前沒有待審批的申請。</p>`}

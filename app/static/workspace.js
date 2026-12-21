@@ -157,6 +157,7 @@ function details(){
   <section class="bot-model"><label for="bot-model">此 Bot 的模型</label>
   ${state.signed_in?'<select id="bot-model"></select>':`<p>${escapeHTML(b.preferred_model||"沿用工作台預設")}</p>
     <button data-action="account">連接 ChatGPT</button> <button data-action="gemini">連接 Gemini</button>`}</section>
+  ${b.status==="active"?'<button class="agent-new" data-task-action="agent-new">新增自主任務</button>':""}
   ${memoryPanel(b)}
   <section>${!archived&&!b.is_primary?button("pin","pin",b.pinned?"取消釘選":"釘選 Bot"):""}
   ${button("copy","copy","複製 Bot")}

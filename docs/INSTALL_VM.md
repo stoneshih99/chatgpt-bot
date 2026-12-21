@@ -138,7 +138,7 @@ ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:8751:127.0.0.1:8751 user@vm.exa
 
 ## 維護遠端資料
 
-[通知中心](NOTIFICATIONS.md)及[全域停止](../README.md#停止與恢復工作)作用於連線中的 VM。批次停止後可以關閉 SSH 通道，重連時仍會保留停止狀態。工作區「匯出至主機」會在 VM 的 `~/chatgpt-bot/runtime/workspaces/` 建立副本，請另行管理。選用的[Codex 程式審查](CODEX_REVIEW.md)需要 VM 服務的 `PATH` 能找到相容的原生 Linux CLI，與本機是否已安裝無關。
+[通知中心](NOTIFICATIONS.md)及[全域停止](../README.md#停止與恢復工作)作用於連線中的 VM。批次停止後可以關閉 SSH 通道，重連時仍會保留停止狀態。[自主任務](AGENT_TASKS.md)的交付檔案與工作區「匯出至主機」都會在 VM 的 `~/chatgpt-bot/runtime/workspaces/` 建立副本，請另行管理。選用的[Codex 程式審查](CODEX_REVIEW.md)需要 VM 服務的 `PATH` 能找到相容的原生 Linux CLI，與本機是否已安裝無關。
 
 - **備份**　先暫停排程、登出並執行 `systemctl --user stop doremi.service`。將 VM 上的 `~/chatgpt-bot/runtime/state.sqlite3` 備份到只有本人可讀的安全位置。若有 SQLite 日誌殘留，請先正常啟停服務再備份。裝置身分檔與登入紀錄留在 VM 原機。
 - **還原**　停止服務並另存目前資料後，將可信的資料庫備份放回原路徑。手動還原保留備份當時的排程與工具權限，啟動後請核對並撤銷不需要的項目。自動執行授權不會恢復。

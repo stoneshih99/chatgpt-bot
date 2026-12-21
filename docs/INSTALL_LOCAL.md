@@ -8,6 +8,8 @@
 
 [下載最新版 chatgpt-bot.zip](https://github.com/stoneshih99/chatgpt-bot/releases/latest/download/chatgpt-bot.zip)，把裡面的 `chatgpt-bot` 資料夾解壓至自己的家目錄。Windows 請先「解壓縮全部」，避免出現兩層同名資料夾。使用原始碼的話，直接開啟含有 `pyproject.toml`、`uv.lock` 和 `app/` 的目錄即可。
 
+[自主任務](AGENT_TASKS.md)的交付副本放在安裝目錄的 `runtime/workspaces/`。圖形備份只保存資料庫內的附件和交付內容，主機上的檔案請另行保管。
+
 請勿使用共用資料夾。全新安裝包不應含有 `runtime/` 或 `.venv/`。若你已安裝過，請先看[更新與備份](../README.md#資料與備份)，不要直接覆蓋。透過[本機維護](MAINTENANCE.md)還原後，請核對合併的請求次數與上限。
 
 ## 圖形化安裝

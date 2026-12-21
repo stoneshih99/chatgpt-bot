@@ -281,6 +281,8 @@ async def read_stream(response):
             code = (event.get("response", {}).get("error") or event.get("error") or event).get("code")
             if code in ("subscription_sharing_usage_limit_exceeded", "rate_limit_exceeded", "usage_limit_reached"):
                 raise Blocked("BLOCKED_QUOTA", "額度受限，請查看官方用量頁。")
+            if code == "subscription_sharing_usage_unavailable":
+                raise Blocked("BLOCKED_ENVIRONMENT", "暫時無法確認訂閱用量，已停止，未自動重送。")
             if code in ("subscription_sharing_user_not_eligible", "subscription_sharing_invalid_user"):
                 raise Blocked("BLOCKED_AUTH", "目前帳號無法使用訂閱推論。")
             break

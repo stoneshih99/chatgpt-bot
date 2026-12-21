@@ -99,3 +99,14 @@
   .task-mode #sidebar.open{display:flex}
 }
 @media(max-width:440px){#heading .badge:has(svg){display:none}}
+.board-tools{flex-wrap:wrap}
+.board-tools .agent-new,#details .agent-new,.agent-output button{background:var(--pale);color:var(--green);font-weight:550;font-size:13px}
+.agent-grant,.agent-output{border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:15px 0}
+.agent-grant>label.check{margin:0}
+#agent-permissions{margin-top:12px}
+#agent-permissions .check{margin:10px 0}
+.agent-output details{margin:12px 0;border-top:1px solid var(--line);padding-top:12px}
+.agent-output summary{cursor:pointer;color:var(--green)}
+.agent-output pre{background:var(--side);padding:12px;white-space:pre-wrap;max-height:320px;overflow:auto}
+.agent-output small{display:block;overflow-wrap:anywhere}
+.agent-output button{margin-top:10px}

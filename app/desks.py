@@ -3,7 +3,7 @@ from contextlib import ExitStack
 import hashlib
 import os
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from pydantic import Field, ValidationError
@@ -48,10 +48,12 @@ def read(db, bid, project, fid):
     return dict(row)
 
 
-def export_copy(root, bid, item, version):
+def export_copy(root, bid, item, version, *, task_id=None):
     # Never use a Bot or project label as a directory name, even after a restore.
     parts = ("workspaces", hashlib.sha256(bid.encode()).hexdigest()[:24],
              hashlib.sha256(item.project.encode()).hexdigest()[:24])
+    if task_id is not None:
+        parts += ("task-"+UUID(task_id).hex,)
     source = Path(item.name)
     name = f"{uuid4().hex[:12]}-v{version}-{source.stem[:48]}{source.suffix}"
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
