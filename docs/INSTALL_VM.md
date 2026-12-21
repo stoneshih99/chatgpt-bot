@@ -109,9 +109,11 @@ ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:8751:127.0.0.1:8751 user@vm.exa
 1. 新增一個測試 Bot，點「記憶」，確認範圍為「私人記憶」，儲存一則不含機密的測試文字。若要檢查跨 Bot 共用，可依[三層記憶範例](../README.md#讓兩個-bot-共用專案記憶)操作。關閉網頁，點「中斷連線」（手動啟動時按 Ctrl+C），確認已登出其他 VM 終端機。
 2. 稍後重新建立通道，重新開啟工作台，確認測試 Bot 和私人記憶仍在，其他 Bot 的「私人」分頁看不到該則文字。可在 VM 比對斷線前後的 `systemctl --user show doremi.service -p MainPID -p ActiveEnterTimestamp`，確認是否重啟。單靠資料存在無法判斷服務是否一直執行。
 3. 若你能安排維護時段，重開 VM 後再驗證服務能自動啟動、Bot 保留且模型呈登出狀態。不要為測試中斷現有工作。
-4. 依[工作台使用說明](../README.md#使用工作台)登入。保持通道暢通，讓瀏覽器回到 `http://127.0.0.1:8751/auth/callback`。勿複製回呼網址或登入資料給他人。只有回到工作台、看到自己的帳號及可選模型，才表示這次登入成功。送出訊息前仍要核對用量設定。
+4. 選用 ChatGPT 時，依[工作台使用說明](../README.md#使用工作台)登入。保持通道暢通，讓瀏覽器回到 `http://127.0.0.1:8751/auth/callback`。勿複製回呼網址或登入資料給他人。只有回到工作台、看到自己的帳號及可選模型，才表示這次登入成功。送出訊息前仍要核對用量設定。
 
-**授權驗證範圍**　這裡使用 SSH 轉送本機瀏覽器的回呼，由 VM 上的程式開始並完成授權。此方式仍需在目標 VM 實測。OpenAI 的[自管 VM 文件](https://developers.openai.com/siwc/token-sharing-open-source/self-hosted-vms)另述憑證移轉與自動更新流程，本版尚未實作。若官方授權未通過，請保留停用或改用本機版，勿搬移其他安裝的登入檔。每個安裝主機會建立自己的[主機識別碼](https://developers.openai.com/siwc/token-sharing-open-source)。
+**ChatGPT 授權驗證範圍**　這裡使用 SSH 轉送本機瀏覽器的回呼，由 VM 上的程式開始並完成授權。此方式仍需在目標 VM 實測。OpenAI 的[自管 VM 文件](https://developers.openai.com/siwc/token-sharing-open-source/self-hosted-vms)另述憑證移轉與自動更新流程，本版尚未實作。若官方授權未通過，請保留停用或改用本機版，勿搬移其他安裝的登入檔。每個安裝主機會建立自己的[主機識別碼](https://developers.openai.com/siwc/token-sharing-open-source)。
+
+**選用 Gemini** 時，以執行 `doremi.service` 的一般使用者在 VM 另裝 [Google Antigravity CLI](https://antigravity.google/docs/getting-started/)，讓服務可從 `~/.local/bin/agy` 或服務的 `PATH` 找到程式。在 SSH 終端機執行 `agy login --no-browser`，依官方指示登入。請勿複製本機憑證到 VM。依[連接 Gemini](BOT_MODELS.md#連接-gemini)確認費用設定及用量，再透過 SSH 通道操作工作台。Google 登入及代理紀錄由 VM 上的 CLI 管理。實際帳號與 VM 需自行驗收。
 
 連線至 VM 工作台並登入後，在左側選擇工作台預設模型，也可在「Bot 詳情」[為個別 Bot 指定模型](../README.md#選擇目前模型)。兩種設定都儲存在 VM，與個人電腦上的本機安裝分開。
 

@@ -68,9 +68,9 @@ const taskUI=(()=>{
     dialog(item.attempt?"繼續協作":"開始調度",`
       <p class="task-goal">${esc(item.goal)}</p>${resources(item)}
       ${teamModelField()}
-      <p class="call-limit">這次最多送出 <b>${max} 次</b>模型請求，使用目前帳號的 ChatGPT 方案額度。</p>
+      <p class="call-limit">這次最多執行 <b>${max} 步</b>，各步驟使用所選方案額度。</p>
       <p>${item.attempt?"保留已完成的成果。未完成步驟會重新發出請求，先前片段只供查閱，不會送給模型。":"主助理規劃分工，成員交付後由主助理彙整。"}</p>
-      <small>目標、驗收條件、角色設定、全域及專案記憶會傳給 OpenAI。只將指定的前置成果交給後續成員，不讀取私人記憶或對話。請勿填入機密。</small>`,
+      <small>目標、驗收條件、角色設定、全域及專案記憶會傳給所選服務（OpenAI 或 Google）。只將指定的前置成果交給後續成員，不讀取私人記憶或對話。請勿填入機密。</small>`,
       "確認執行",async()=>{
         await api("tasks/"+item.id+"/start",{attempt:item.attempt,...selection()});
         await load();

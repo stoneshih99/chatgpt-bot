@@ -9,13 +9,18 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import Field, StrictBool
 
-from . import actions, control, desks, grok, library, limits, notifications, operations, tasks, workspace as ws
-from .subscription import Blocked
+from . import actions, control, desks, gemini, grok, library, limits, notifications, operations, tasks, workspace as ws
+from .subscription import Blocked, is_gemini
 
 
 class Controls(ws.Input):
     credits: StrictBool
     purchase: StrictBool
+
+
+class GeminiControls(ws.Input):
+    personal: StrictBool
+    credits_off: StrictBool
 
 
 class Delete(ws.Input):
@@ -46,9 +51,37 @@ def workspace_routes(path, check, lock, running):
 
     router = APIRouter(prefix="/api", dependencies=[Depends(csrf)])
 
-    def authorized():
-        return bool(check.access and time.monotonic() < check.expires
-                    and check.status in ("READY", "CHECKED") and check.models)
+    authorized = check.chatgpt_authorized
+
+    @router.post("/gemini/connect")
+    async def connect_gemini(data: GeminiControls):
+        control.ensure_open(check)
+        if not (data.personal and data.credits_off):
+            raise HTTPException(403, "請先確認 Google 個人方案、AI Credits 及自動購買設定。")
+        if lock.locked() or running or check.gemini:
+            raise HTTPException(409, "請先等候工作結束並中斷既有 Gemini 連接。")
+        async with lock:
+            try:
+                session = await gemini.connect()
+            except Blocked as exc:
+                raise HTTPException(403, exc.reason) from None
+            control.ensure_open(check)
+            # Pin the existing default before adding a provider. Never silently
+            # move conversations across providers when either session ends.
+            with ws.connect(path) as db:
+                default = ws.current_model(db, check.catalog() or session.models)
+                if default:
+                    db.execute("INSERT OR IGNORE INTO model_preference(id,model) VALUES(1,?)", (default,))
+            check.gemini = session
+            check.gemini_error = ""
+        return {"gemini_enabled": True}
+
+    @router.post("/gemini/disconnect")
+    async def disconnect_gemini():
+        if lock.locked() or running:
+            raise HTTPException(409, "請先停止執行中的工作。")
+        check.disconnect_gemini()
+        return {"gemini_enabled": False}
 
     @router.get("/bots")
     async def roster():
@@ -60,10 +93,12 @@ def workspace_routes(path, check, lock, running):
             pending = db.execute("SELECT count(*) FROM tasks WHERE status NOT IN ('completed','cancelled')").fetchone()[0]
             unread = notifications.unread(db)
             scheduled = db.execute("SELECT min(due) FROM routines WHERE enabled=1").fetchone()[0]
-            signed_in = authorized()
-            models = check.models if signed_in else {}
+            models = check.catalog()
             selected = ws.current_model(db,models)
-        return {"stopped": check.stopped, "unread": unread, "next_due": scheduled, "pending_tasks": pending, "bots": bots, "projects": projects, "signed_in": signed_in, "enabled": signed_in and check.enabled,
+        return {"stopped": check.stopped, "unread": unread, "next_due": scheduled, "pending_tasks": pending, "bots": bots, "projects": projects, "signed_in": bool(models),
+                "enabled": bool(check.catalog(ready=True)), "chatgpt_signed_in": authorized(),
+                "chatgpt_enabled": authorized() and check.enabled, "gemini_enabled": bool(check.gemini),
+                "gemini_error": check.gemini_error,
                 "models": models, "current_model": selected, "status": check.status,
                 "account": check.email, "session": bool(check.refresh or check.access),
                 "reason": check.detail if check.status.startswith("BLOCKED") else "",
@@ -71,9 +106,10 @@ def workspace_routes(path, check, lock, running):
 
     @router.post("/model")
     async def choose_model(data: ModelChoice):
-        if not authorized():
-            raise HTTPException(403, "請先連接 ChatGPT，再選擇模型。")
-        if data.model not in check.models:
+        models = check.catalog()
+        if not models:
+            raise HTTPException(403, "請先連接 ChatGPT 或 Gemini，再選擇模型。")
+        if data.model not in models:
             raise HTTPException(422, "此模型目前無法使用，請重新選擇。")
         with ws.connect(path) as db:
             db.execute("INSERT OR REPLACE INTO model_preference(id,model) VALUES(1,?)", (data.model,))
@@ -81,9 +117,10 @@ def workspace_routes(path, check, lock, running):
 
     @router.post("/bots/{bot_id}/model")
     async def choose_bot_model(bot_id: str, data: BotModel):
-        if not authorized():
-            raise HTTPException(403, "請先連接 ChatGPT，再選擇模型。")
-        if data.model and data.model not in check.models:
+        models = check.catalog()
+        if not models:
+            raise HTTPException(403, "請先連接 ChatGPT 或 Gemini，再選擇模型。")
+        if data.model and data.model not in models:
             raise HTTPException(422, "此模型目前無法使用，請重新選擇。")
         with ws.connect(path) as db:
             ws.editable(db, bot_id)
@@ -164,7 +201,7 @@ def workspace_routes(path, check, lock, running):
     async def chat(bot_id: str, turn: Turn):
         tasks.ensure_available(check, authorized, lock, running, turn.model)
         with ws.connect(path) as db:
-            body = ws.prepare_turn(db, bot_id, turn, check.models)
+            body = ws.prepare_turn(db, bot_id, turn, check.catalog())
 
         tid = str(turn.turn_id)
         queue = asyncio.Queue()
@@ -201,7 +238,7 @@ def workspace_routes(path, check, lock, running):
                     status, error = "cancelled", "已停止接收回覆，未自動重送。"
             except Blocked as exc:
                 status, error = exc.status, exc.reason
-                if status in ("BLOCKED_AUTH", "BLOCKED_QUOTA"):
+                if not is_gemini(turn.model) and status in ("BLOCKED_AUTH", "BLOCKED_QUOTA"):
                     check.status, check.detail, check.enabled = status, error, False
             except (httpx.HTTPError, TimeoutError, ValueError, KeyError, AttributeError, TypeError):
                 status, error = "BLOCKED_ENVIRONMENT", "回應中斷或格式異常，未自動重送。"
@@ -230,5 +267,5 @@ def workspace_routes(path, check, lock, running):
     tick = operations.routes(router, path, check, authorized, lock, running)
     desks.routes(router, path)
     notifications.routes(router, path)
-    control.routes(router, path, check, running)
+    control.routes(router, path, check, running, lock)
     return router, tick

@@ -127,15 +127,15 @@ def routes(router, path, check, authorized, lock, running):
             draft = tasks.Draft(id=data.id, primary=room["team"][0]["id"], project=room["project"],
                                 members=data.members, goal=data.text)
             tid = tasks.create(db, draft, room_id=rid, resources={"history": history(db, rid)})["id"]
-            tasks.verify_models(db,tasks.find(db,tid)["team"],data,check.models)
+            tasks.verify_models(db,tasks.find(db,tid)["team"],data,check)
             tasks.begin(db, tid, tasks.Start(model=data.model, attempt=0))
         tasks.launch(path, tid, *runner, bot_models=data.bot_models)
         await asyncio.sleep(0)
         return {"id": tid}
 
     def available(model, bot_models):
-        return (authorized() and check.enabled and model in check.models
-                and all(m in check.models for m in bot_models.values()))
+        models = check.catalog(ready=True)
+        return model in models and all(m in models for m in bot_models.values())
 
     def allow(model, bot_models):
         if not available(model, bot_models):
@@ -153,13 +153,13 @@ def routes(router, path, check, authorized, lock, running):
         with ws.connect(path) as db:
             team = tasks.team_for(db, [draft.primary, *draft.members], draft.project)
             if data.automatic:
-                tasks.verify_models(db,team,data,check.models)
+                tasks.verify_models(db,team,data,check)
             resources = library.snapshot(db, draft.project, draft.skill_id, draft.file_ids)
             db.execute("""INSERT INTO routines(id,draft,team,resources,due,repeat,model,bot_models) VALUES(?,?,?,?,?,?,?,?)""",
                        (sid, draft.model_dump_json(), json.dumps(team), json.dumps(resources), data.due,
                         data.repeat, data.model if data.automatic else "", json.dumps(data.bot_models if data.automatic else {})))
         if data.automatic:
-            check.scheduled_grants.add(sid)
+            check.grant_schedule(sid, data.model, data.bot_models)
         return {"id": sid}
 
     @router.post("/routines/{sid}")
@@ -176,9 +176,9 @@ def routes(router, path, check, authorized, lock, running):
                 if row["due"] <= time.time():
                     raise HTTPException(409, "已錯過執行時間，請改為建立待辦。")
             db.execute("UPDATE routines SET enabled=? WHERE id=?", (data.enabled, sid))
-        check.scheduled_grants.discard(sid)
+        check.scheduled_grants.pop(sid, None)
         if data.enabled and data.automatic:
-            check.scheduled_grants.add(sid)
+            check.grant_schedule(sid, row["model"], json.loads(row["bot_models"]))
         return {"id": sid}
 
     @router.get("/routines")
@@ -220,7 +220,7 @@ def routes(router, path, check, authorized, lock, running):
                 except HTTPException:
                     note = "成員異動，已停用排程。"
                     db.execute("UPDATE routines SET enabled=0 WHERE id=?", (sid,))
-                    check.scheduled_grants.discard(sid)
+                    check.scheduled_grants.pop(sid, None)
                 else:
                     tid = tasks.create(db, draft, resources=json.loads(r["resources"]))["id"]
                     note = "排程已建立待辦。"
@@ -240,7 +240,7 @@ def routes(router, path, check, authorized, lock, running):
                         tasks.begin(db, tid, tasks.Start(model=r["model"], attempt=0))
                 db.execute("INSERT INTO routine_runs VALUES(?,?,?,?)", (sid, r["due"], tid, note))
             if not period:
-                check.scheduled_grants.discard(sid)
+                check.scheduled_grants.pop(sid, None)
             if auto:
                 tasks.launch(path, tid, *runner, bot_models=bot_models)
 

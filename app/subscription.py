@@ -1,4 +1,4 @@
-"""One local, single-account SIWC session. No API key provider."""
+"""Independent ChatGPT and optional Gemini sessions. No API key provider."""
 import base64
 import hashlib
 import json
@@ -18,6 +18,11 @@ ISSUER = "https://auth.openai.com"
 RESOURCE = "https://api.openai.com/v1"
 SCOPE = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
 DYNAMIC = "dynamic_agent_client"
+GEMINI_PREFIX = "agy:"
+
+
+def is_gemini(model):
+    return model.startswith(GEMINI_PREFIX)
 
 
 class Blocked(Exception):
@@ -75,9 +80,35 @@ class SubscriptionCheck:
         self.status = "WAITING_APPROVAL"
         self.detail = "等待你在 OpenAI 官方頁面授權。"
         self.enabled = False
-        self.scheduled_grants = set()
+        self.scheduled_grants = {}
+        self.gemini = None
+        self.gemini_error = ""
         self.welcome = False
         self.trace = {}
+
+    def chatgpt_authorized(self):
+        return bool(self.access and time.monotonic() < self.expires
+                    and self.status in ("READY", "CHECKED") and self.models)
+
+    def catalog(self, *, ready=False):
+        models = dict(self.models) if self.chatgpt_authorized() and (self.enabled or not ready) else {}
+        if self.gemini:
+            models.update(self.gemini.models)
+        return models
+
+    def grant_schedule(self, sid, model, bot_models):
+        self.scheduled_grants[sid] = {
+            "gemini" if is_gemini(m) else "chatgpt" for m in (model, *bot_models.values())}
+
+    def revoke_schedules(self, provider):
+        for sid, providers in list(self.scheduled_grants.items()):
+            if provider in providers:
+                del self.scheduled_grants[sid]
+
+    def disconnect_gemini(self, error=""):
+        self.gemini = None
+        self.gemini_error = error
+        self.revoke_schedules("gemini")
 
     def begin(self):
         self.trace = {}
@@ -139,7 +170,7 @@ class SubscriptionCheck:
         models = await self.http.get(RESOURCE + "/models", headers=self.headers())
         check_response(models)
         self.models = {m["slug"]: m["display_name"] for m in models.json()["models"]
-                       if m.get("visibility") == "list" and m.get("slug")}
+                       if m.get("visibility") == "list" and m.get("slug") and not is_gemini(m["slug"])}
         if not self.models:
             raise Blocked("BLOCKED_AUTH", "此帳號沒有列出可測試的模型。")
         self.welcome = not self.profile.get("welcomed", False)
@@ -158,7 +189,7 @@ class SubscriptionCheck:
         self.models = {}
         self.email = ""
         self.enabled = False
-        self.scheduled_grants = set()
+        self.revoke_schedules("chatgpt")
         self.welcome = False
         self.results = []
         self.csrf = secrets.token_urlsafe()
@@ -207,6 +238,17 @@ class SubscriptionCheck:
         trace = step_trace.get()
         if trace is None:
             self.trace = trace = {}
+        if is_gemini(body["model"]):
+            if not self.gemini:
+                raise Blocked("BLOCKED_AUTH", "請重新連接 Gemini。")
+            try:
+                text, tokens = await self.gemini.run(body)
+            except Blocked as exc:
+                self.disconnect_gemini(exc.reason)
+                raise
+            yield {"delta": text}
+            yield {"tokens": tokens}
+            return
         headers = self.headers()
         trace["client_request_id"] = str(uuid.uuid4())
         headers["X-Client-Request-Id"] = trace["client_request_id"]

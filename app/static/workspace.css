@@ -145,6 +145,8 @@ dialog .limit-field input[type=number]{margin-top:0;text-align:right}
 .current-model label{display:block;margin:0 0 5px 5px;font-size:12px;color:var(--muted)}
 .current-model select,.current-model button{width:100%;min-width:0;text-align:left;border:1px solid var(--line);background:white;padding:8px 10px;font-size:13px;line-height:1.5;text-overflow:ellipsis}
 .current-model button{justify-content:flex-start;color:var(--green)}
+#gemini-connect{margin-top:6px}
+#editor code{white-space:nowrap}
 .current-model button svg{width:16px;height:16px}
 @media(max-height:760px){.brand{min-height:58px}.current-model{margin-bottom:8px}.bottom{padding:5px 0}.bottom button{padding:7px 9px}#roster{min-height:112px}}
 #details .bot-model{padding:15px 0}

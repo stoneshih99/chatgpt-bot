@@ -41,6 +41,7 @@ def create_app(root, transport=None):
             for job in jobs:
                 job.cancel('shutdown')
             await asyncio.gather(*jobs, return_exceptions=True)
+            check.disconnect_gemini()
             await check.sign_out()
             await http.aclose()
 

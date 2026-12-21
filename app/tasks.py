@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from pydantic import Field, StrictBool, StrictInt
 
 from . import control, library, limits, workspace as ws
-from .subscription import Blocked, step_trace
+from .subscription import Blocked, is_gemini, step_trace
 
 
 class Draft(ws.Input):
@@ -127,13 +127,14 @@ def team_for(db, ids, project):
     return team
 
 
-def verify_models(db, team, data, models):
+def verify_models(db, team, data, check):
     if not data.bot_models:
         return
-    default = ws.current_model(db,models)
+    default = ws.current_model(db,check.catalog())
     expected = {b["id"]:ws.find(db,b["id"])["preferred_model"] or default for b in team}
     if expected != data.bot_models or data.model != expected[team[0]["id"]]:
         raise HTTPException(409, "Bot 模型設定已變更，請重新核對後送出。")
+    models = check.catalog(ready=True)
     if not all(model in models for model in expected.values()):
         raise HTTPException(403, "部分 Bot 的模型已無法使用，請重新選擇。")
 
@@ -250,6 +251,22 @@ class InvalidPlan(Exception):
     pass
 
 
+def require_step(check, authorized, model):
+    if is_gemini(model):
+        if not check.gemini or model not in check.gemini.models:
+            raise Blocked("BLOCKED_MODEL", check.gemini_error or "請重新連接 Gemini 並選擇模型。")
+        return
+    if not authorized() or not check.enabled:
+        # A sibling can finish before this worker starts its request.
+        if check.status in ("BLOCKED_AUTH", "BLOCKED_QUOTA"):
+            raise Blocked(check.status, check.detail)
+        check.status, check.enabled = "BLOCKED_AUTH", False
+        check.detail = "授權已失效，請重新登入並確認用量。"
+        raise Blocked(check.status, check.detail)
+    if model not in check.models:
+        raise Blocked("BLOCKED_MODEL", "此 Bot 的模型已無法使用，請重新選擇。")
+
+
 async def deliver(path, task, step, previous, check, authorized, rid):
     tid, pos = task["id"], step["position"]
     parts, usage, trace = [], None, {}
@@ -260,13 +277,7 @@ async def deliver(path, task, step, previous, check, authorized, rid):
             db.execute("""UPDATE task_steps SET status='running',error=NULL,result='',tokens=NULL,trace=NULL,model=?
                           WHERE task_id=? AND position=?""", (step["model"],tid,pos))
             event(db,tid,"running",step["goal"],step)
-            if not authorized() or not check.enabled:
-                # A sibling can finish before this worker starts its request.
-                if check.status in ("BLOCKED_AUTH", "BLOCKED_QUOTA"):
-                    raise Blocked(check.status, check.detail)
-                raise Blocked("BLOCKED_AUTH","授權已失效，請重新登入並確認用量。")
-            if step["model"] not in check.models:
-                raise Blocked("BLOCKED_MODEL","此 Bot 的模型已無法使用，請重新選擇。")
+            require_step(check, authorized, step["model"])
             body = request_body(db, task, step, previous)
         checkpoint = 0
         async with asyncio.timeout(180):
@@ -305,7 +316,7 @@ async def deliver(path, task, step, previous, check, authorized, rid):
         raise
     except Blocked as exc:
         status, error = "blocked", exc.reason
-        if exc.status in ("BLOCKED_AUTH","BLOCKED_QUOTA") and check.enabled:
+        if not is_gemini(step["model"]) and exc.status in ("BLOCKED_AUTH","BLOCKED_QUOTA") and check.enabled:
             check.status, check.detail, check.enabled = exc.status, exc.reason, False
         raise
     finally:
@@ -338,12 +349,8 @@ async def execute(path, tid, check, authorized, lock, running, bot_models=None):
                 for step in batch:
                     step["model"] = bot_models[step["bot_id"]] if bot_models else task["model"]
                 try:
-                    if not authorized() or not check.enabled:
-                        check.status, check.enabled = "BLOCKED_AUTH", False
-                        check.detail = "授權已失效，請重新登入並確認用量。"
-                        raise Blocked(check.status, check.detail)
-                    if any(s["model"] not in check.models for s in batch):
-                        raise Blocked("BLOCKED_MODEL", "本批有模型已無法使用，請重新選擇模型。")
+                    for step in batch:
+                        require_step(check, authorized, step["model"])
                     reservations = limits.reserve(path, [s["bot_id"] for s in batch], tid)
                 except Blocked as exc:
                     with ws.connect(path) as db:
@@ -385,7 +392,7 @@ async def execute(path, tid, check, authorized, lock, running, bot_models=None):
 
 def ensure_available(check, authorized, lock, running, model):
     control.ensure_open(check)
-    if not authorized() or not check.enabled or model not in check.models:
+    if model not in check.catalog(ready=True):
         raise HTTPException(403, "請先確認登入、可用模型與費用保護。")
     if lock.locked() or running:
         raise HTTPException(409, "已有一項工作執行中，請等候或先停止。")
@@ -447,7 +454,7 @@ def routes(router, path, check, authorized, lock, running):
                 if pending and pending[0]["kind"] != "plan":
                     remaining = {s["bot_id"] for s in pending}
                     team = [b for b in team if b["id"] in remaining]
-                verify_models(db,team,data,check.models)
+                verify_models(db,team,data,check)
             begin(db,tid,data)
         launch(path,tid,check,authorized,lock,running,data.bot_models)
         await asyncio.sleep(0)

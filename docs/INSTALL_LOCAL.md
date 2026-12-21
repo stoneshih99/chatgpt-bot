@@ -63,6 +63,8 @@ uv run --locked --no-dev python -m app.main
 
 ## 4. 驗收與日常使用
 
+**選用 Gemini** 時，在這台電腦以同一位使用者另裝 [Antigravity CLI](https://antigravity.google/docs/getting-started/)，執行 `agy login`。請讓工作台可從 `~/.local/bin` 或 `PATH` 找到 `agy`（Windows 為 `agy.exe`）。安裝包不含 Google 程式或登入資料。依[連接 Gemini](BOT_MODELS.md#連接-gemini)確認用量並讀取模型，無須先登入 ChatGPT。
+
 1. 在同一台電腦開啟 [http://127.0.0.1:8751/](http://127.0.0.1:8751/)。請保留這個網址的 IP 與埠號。
 2. 首次應看到 Primary、Research、Engineer 和 QA。選一個 Bot，開啟「Bot 詳情」，確認有「私人」、「專案」、「全域」三個記憶分頁。可依[三層記憶範例](../README.md#讓兩個-bot-共用專案記憶)檢查共用範圍，重新整理後確認資料仍在。也可從[任務看板](../README.md#任務看板與委派)建立一項待辦，在「活動紀錄」確認出現建立事件。只儲存待辦無須登入，也不會呼叫模型。
 3. 要使用模型時，依[首次登入與用量確認](../README.md#使用工作台)操作。每人使用自己的帳號。若登入頁顯示別人的資料，先停止服務並確認安裝來源。

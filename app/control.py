@@ -11,7 +11,7 @@ def ensure_open(check):
         raise HTTPException(409, "工作台已全域停止。請先解除停止，再重新確認用量或執行工作。")
 
 
-def routes(router, path, check, running):
+def routes(router, path, check, running, lock):
     with ws.connect(path) as db:
         db.execute("""CREATE TABLE IF NOT EXISTS execution_control (
             id INTEGER PRIMARY KEY CHECK(id=1), stopped INTEGER NOT NULL DEFAULT 0)""")
@@ -29,6 +29,7 @@ def routes(router, path, check, running):
                     error='已全域停止，請重新送審。' WHERE status='pending'""").rowcount
             check.stopped = True
             check.enabled = False
+            check.disconnect_gemini()
             check.scheduled_grants.clear()
             jobs = list(running.values())
             # Let registered workers enter their cleanup blocks. Each checks the stop
@@ -43,7 +44,8 @@ def routes(router, path, check, running):
 
     @router.post("/control/resume")
     async def resume():
-        if changing.locked() or running:
+        # A pending Gemini connection must observe the stop before a resume.
+        if changing.locked() or running or lock.locked():
             raise HTTPException(409, "請等候所有工作停止。")
         with ws.connect(path) as db:
             db.execute("UPDATE execution_control SET stopped=0")

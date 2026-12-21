@@ -31,8 +31,8 @@ const operationsUI=(()=>{
     const item=room,id=crypto.randomUUID();
     dialog("發送群組訊息",`<label>訊息<textarea name="text" maxlength="4000" rows="4" required></textarea></label>
       ${choices(item.team.slice(1))}${teamModelField()}
-      <p class="call-limit">本輪最多送出 <b>${item.team.length} 次</b>模型請求。每位勾選成員依序發言，再由 ${esc(item.team[0].name)} 彙整。</p>
-      <small>將使用 ChatGPT 方案額度。訊息、角色設定、全域與專案記憶和本群組最近 6 輪完成的討論（最多 12,000 字）會傳給 OpenAI。</small>`,
+      <p class="call-limit">本輪最多執行 <b>${item.team.length} 步</b>。每位勾選成員依序發言，再由 ${esc(item.team[0].name)} 彙整。</p>
+      <small>將使用所選方案額度。訊息、角色設定、全域與專案記憶和本群組最近 6 輪完成的討論（最多 12,000 字）會傳給所選服務（OpenAI 或 Google）。</small>`,
       "確認送出",async data=>{
         await api("rooms/"+item.id+"/messages",{id,text:data.text,members:selected(),...selection()});
         await load();
@@ -63,13 +63,13 @@ const operationsUI=(()=>{
     return `<label>首次執行時間（本機）<input type="datetime-local" required name="due" value="${local}"></label>
       <label>頻率<select name="repeat">${Object.entries(cadence).map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select></label>
       <small>到點建立待辦。服務關閉期間錯過的時段只合併為一筆，不自動補送。</small>
-      ${state.enabled?`<label class="check"><input type="checkbox" name="automatic">本次登入期間自動執行並使用方案額度</label>${teamModelField()}`:"<small>連接 ChatGPT 並確認用量後才能建立自動執行排程。</small>"}`;
+      ${state.enabled?`<label class="check"><input type="checkbox" name="automatic">本次登入期間自動執行並使用方案額度</label>${teamModelField()}`:"<small>連接 ChatGPT 或 Gemini 並確認用量後才能建立自動執行排程。</small>"}`;
   }
   function modelSummary(team,config){
     return Object.keys(config.bot_models||{}).length?team.map(b=>b.name+" · "+config.bot_models[b.id]).join("、"):config.model;
   }
   function confirmAuto(draft,repeat,summary){
-    return confirm(`模型 · ${summary}\n${cadence[repeat]}，每次最多 ${draft.members.length+2} 次模型請求。任務、所選資源、角色、全域及專案記憶將傳給 OpenAI。確認授權本次登入期間在背景使用 ChatGPT 方案額度？`);
+    return confirm(`模型 · ${summary}\n${cadence[repeat]}，每次最多 ${draft.members.length+2} 步。任務、所選資源、角色、全域及專案記憶將傳給所選服務（OpenAI 或 Google），成果可能跨服務傳送。確認授權本次登入期間在背景使用所選方案額度？`);
   }
   async function saveSchedule(draft,data,selection){
     const due=Math.floor(new Date(data.due).getTime()/1000);

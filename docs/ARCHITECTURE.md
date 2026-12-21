@@ -16,6 +16,8 @@ flowchart TB
     appL --> dbL[("本機 SQLite")]
     appL -->|HTTPS| ai["OpenAI 登入與模型服務"]
     appV -->|HTTPS| ai
+    appL -->|本機 agy| google["Google Antigravity 代理服務"]
+    appV -->|VM 上的 agy| google
     appV --> dbV[("VM 上的 SQLite")]
 ```
 
@@ -40,12 +42,13 @@ flowchart TB
 | Bot 與直接對話 | [workspace.py](../app/workspace.py) | 管理角色、專案、記憶、模型偏好，組合直接對話內容及保存回合 |
 | 調度、群聊與排程 | [tasks.py](../app/tasks.py)、[operations.py](../app/operations.py) | 檢查團隊與模型，拆解和執行步驟，記錄依賴、交付、群組發言及排程觸發 |
 | 訂閱與用量 | [subscription.py](../app/subscription.py)、[limits.py](../app/limits.py)、[control.py](../app/control.py) | 取得本次授權與可選模型，檢查請求上限，處理模型串流與全域停止 |
+| Gemini 代理 | [gemini.py](../app/gemini.py) | 探測官方 CLI、檢查登入與方案用量、列出 Gemini 模型、派送完整工作並檢查結果 |
 | 資源與匯入 | [library.py](../app/library.py)、[desks.py](../app/desks.py)、[grok.py](../app/grok.py) | 管理 Skill 版本、專案檔案、私人工作檔、Bot 範本及 Grok 匯入 |
 | 工具與通知 | [actions.py](../app/actions.py)、[codex_review.py](../app/codex_review.py)、[notifications.py](../app/notifications.py) | 核對工具授權及逐筆審批，執行獲准的操作，記錄可回到原工作項目的站內通知 |
 
 ## 模型設定與執行紀錄
 
-登入後，`SubscriptionCheck` 載入可列出的模型，保留識別碼與顯示名稱。`GET /api/bots` 回傳這次可使用的 `models`、工作台的 `current_model`，以及每個 Bot 的 `preferred_model`。畫面顯示名稱，後端以識別碼核對。
+`SubscriptionCheck.catalog()` 合併兩邊已連接的模型，`ready=True` 只回傳已完成個別費用確認的模型。ChatGPT 的訂閱驗證和 Codex 審查仍只使用 ChatGPT 授權。Gemini 識別碼為 `agy:` 加上 `agy models` 列出的 Gemini 代號。`GET /api/bots` 回傳這次可使用的 `models`、工作台的 `current_model`，以及每個 Bot 的 `preferred_model`。畫面顯示名稱，後端以識別碼核對。
 
 | 決定時機 | 設定與資料來源 | 實際行為 |
 |---|---|---|
@@ -60,6 +63,14 @@ flowchart TB
 **追查實際執行時，請看回合或步驟。** `turns.model` 記錄直接對話的模型。`tasks.model` 保存該次啟動的主助理模型或統一選擇。各步驟開始時寫入 `task_steps.model`，不同執行次數可在 `task_events` 依 `attempt`、`position` 和 `status` 追查。舊版未記錄模型的步驟可能留空，不宜用目前的偏好推算。
 
 ## 一次請求如何執行
+
+### Gemini 代理
+
+`POST /api/gemini/connect` 需要使用者確認個人方案及費用保護。服務檢查 `agy login --status`、`agy usage --json` 和 `agy models`。用量查詢只能排除不提供此功能的模式，無法證明帳號等級。工作台只在記憶體保留登入狀態輸出的雜湊及模型清單。若 CLI 未回報身分，雜湊無法辨識換帳號，切換前必須先中斷。`POST /api/gemini/disconnect` 會撤銷所有用到 Gemini 的排程授權，CLI 登入由 Google 管理。
+
+每次工作重新檢查登入狀態，在空白暫存目錄啟動一次[官方 headless CLI](https://antigravity.google/docs/cli/headless/)，透過標準輸入交付完整 Bot 工作，不續用先前 CLI 會話。子程序只繼承必要環境變數，固定指定模型，透過[單次設定](https://antigravity.google/schemas/v1/settings.json)關閉 AI Credits、禁止檔案、命令、網頁和 MCP 操作。這些是代理權限設定，沒有作業系統層級的隔離，仍需信任主機與 CLI 的全域設定。
+
+只有模型相符、無工具步驟且收到成功結果才回傳完整文字，並記錄可取得的 tokens。每次代理工作預留一次本機計數，代理內部推論次數由 Google 控制。取消時終止子程序，失敗時不轉送至另一服務。CLI 可能獨立保存紀錄，Doremi 的備份及刪除不涵蓋這些檔案。
 
 ### 直接對話
 
@@ -89,7 +100,7 @@ flowchart TB
 
 - **規劃**由主助理提出 JSON 分工。`tasks.assign` 只接受候選名單中的 1 至 3 位成員，每位最多一次。依賴只能指向更早的步驟。後端負責核對與排程，成員無法再委派。
 - **執行**由 `tasks.execute` 挑選前置成果都已完成的步驟。工作台同時只執行一項工作。開啟平行執行後，單一任務內每批最多兩個步驟。圖中只放大第二批的檢查，規劃、QA 與彙整送出前也都要檢查用量。
-- **交付**時，各成員只拿到指定的前置成果。主助理拿到所有成員的成果後彙整。上例合計五次模型請求，A 四次、B 一次。若主助理只挑一位成員，則為三次。
+- **交付**時，各成員只拿到指定的前置成果。主助理拿到所有成員的成果後彙整。上例合計五個工作步驟，A 四次、B 一次。若主助理只挑一位成員，則為三次。
 - **群組聊天**沿用同一套任務執行機制，省略規劃。系統直接建立依序發言的 `reply` 步驟和一個 `summary` 步驟，後發言者能看到本輪前面的發言。
 
 ### 定時排程
@@ -140,4 +151,4 @@ uv run --locked --python 3.13 python -m pytest -q tests/test_bot_models.py tests
 uv run --locked --python 3.13 --with PySide6-Essentials==6.10.2 --with playwright python -m pytest -q -ra
 ```
 
-[個別模型測試](../tests/test_bot_models.py)核對設定保留、過期分頁、平行步驟、手動繼續、群組及排程。完整測試包含圖形安裝程式。[草稿測試](../tests/test_drafts.py)使用 Playwright 與本機 Chromium 或 Chrome，缺少瀏覽器或套件時會略過。這些測試不驗證個別帳號的實際模型資格、費用扣抵或遠端 VM 常駐能力。
+[Gemini 測試](../tests/test_gemini.py)以本機模擬 CLI 核對授權、選單、混合委派、排程與中斷。[個別模型測試](../tests/test_bot_models.py)核對設定保留、過期分頁、平行步驟、手動繼續、群組及排程。完整測試包含圖形安裝程式。[草稿測試](../tests/test_drafts.py)使用 Playwright 與本機 Chromium 或 Chrome，缺少瀏覽器或套件時會略過。這些測試不驗證個別帳號的實際模型資格、費用扣抵或遠端 VM 常駐能力。

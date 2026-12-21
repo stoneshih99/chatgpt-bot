@@ -79,7 +79,7 @@ const actionsUI=(()=>{
       <label>Bot<select name="bot_id">${bots.map(b=>`<option value="${esc(b.id)}" ${b.id===initial?"selected":""}>${origin(b)}</option>`).join("")}</select></label>
       <label>工具<select name="tool">${Object.entries(tools).map(([key,[label]])=>`<option value="${key}" ${(task&&key==="codex_handoff")||(source&&key==="codex_review")?"selected":""}>${label}</option>`).join("")}</select></label>
       <p id="tool-description"></p>
-      ${!grantOnly?`<label id="tool-model" hidden>審查模型<select name="model">${modelOptions()}</select></label>`:""}
+      ${!grantOnly?`<label id="tool-model" hidden>審查模型<select name="model">${modelOptions(state.current_model,null,true)}</select></label>`:""}
       ${source?`<small>來源 · ${esc(source.file.name)} v${source.file.version}。僅送出下方文字，請移除機密。</small>`:""}
       ${grantOnly?"":`<label>送審內容<textarea name="text" required rows="6" maxlength="12000" placeholder="只貼上此工具所需的文字，請勿包含密碼或憑證。"></textarea></label>
         <small>最多 12,000 字。申請與結果會保存在工作台內。${draft.length>12000?"預填內容超過上限，請先縮短。":""}</small>`}
@@ -88,7 +88,7 @@ const actionsUI=(()=>{
         const {bot_id,tool,text}=data;
         const project=bots.find(b=>b.id===bot_id).project;
         if(!grantOnly&&(!text.trim()||text.length>12000))throw new Error("請輸入 1 至 12,000 字的內容。");
-        if(!grantOnly&&tool==="codex_review"&&(!codexAvailable||!state.enabled||!data.model))
+        if(!grantOnly&&tool==="codex_review"&&(!codexAvailable||!state.chatgpt_enabled||!data.model))
           throw new Error("請確認已安裝 Codex、完成登入與用量確認，並選擇審查模型。");
         if(data.consent)await api("actions/grant",{bot_id,tool,project,enabled:true});
         if(!grantOnly)await api("actions",{id:requestId,bot_id,tool,text,project,model:tool==="codex_review"?data.model:"",task_id:task?.id||null});
@@ -106,14 +106,14 @@ const actionsUI=(()=>{
       checkbox.disabled=on;
       $("#tool-opt-in").hidden=on;
       const review=tool==="codex_review"&&!grantOnly;
-      if(!grantOnly)$("#tool-model").hidden=!review||!state.enabled;
+      if(!grantOnly)$("#tool-model").hidden=!review||!state.chatgpt_enabled;
       if(review&&!codexAvailable)$("#tool-description").textContent+=" 主機上找不到可用的 Codex，仍可選擇交接單。";
-      else if(review&&!state.enabled)$("#tool-description").textContent+=" 請先連接 ChatGPT 並確認用量。";
-      form.querySelector("button[type=submit]").disabled=(on&&grantOnly)||(review&&(!codexAvailable||!state.enabled));
+      else if(review&&!state.chatgpt_enabled)$("#tool-description").textContent+=" 請先連接 ChatGPT 並確認用量。";
+      form.querySelector("button[type=submit]").disabled=(on&&grantOnly)||(review&&(!codexAvailable||!state.chatgpt_enabled));
     }
     form.elements.tool.onchange=update;
     form.elements.bot_id.onchange=()=>{
-      if(!grantOnly)form.elements.model.innerHTML=modelOptions(modelFor(bots.find(b=>b.id===form.elements.bot_id.value)));
+      if(!grantOnly)form.elements.model.innerHTML=modelOptions(modelFor(bots.find(b=>b.id===form.elements.bot_id.value)),null,true);
       update();
     };
     form.elements.bot_id.onchange();

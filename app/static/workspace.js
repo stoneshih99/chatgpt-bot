@@ -116,7 +116,7 @@ function roster(){
       ${b.is_primary?icon("star"):b.pinned?icon("pin"):""}</button>`).join("")
   ).join("")||'<p class="group">沒有符合的 Bot</p>';
   $("#archives").innerHTML=archive?icon("back")+"返回所有 Bot":icon("archive")+'已封存 <span id="count">'+state.bots.filter(b=>b.status==="archived").length+'</span>';
-  $("#account span").textContent=state.account||"訂閱設定";
+  $("#account span").textContent=state.account||"ChatGPT 訂閱設定";
 }
 $("#search").oninput=roster;
 function button(action, symbol, label, extra=""){
@@ -156,7 +156,7 @@ function details(){
   <p class="brief">${escapeHTML(b.instructions||"尚未設定工作指示。")}</p></section>
   <section class="bot-model"><label for="bot-model">此 Bot 的模型</label>
   ${state.signed_in?'<select id="bot-model"></select>':`<p>${escapeHTML(b.preferred_model||"沿用工作台預設")}</p>
-    <button data-action="account">連接 ChatGPT 後選擇</button>`}</section>
+    <button data-action="account">連接 ChatGPT</button> <button data-action="gemini">連接 Gemini</button>`}</section>
   ${memoryPanel(b)}
   <section>${!archived&&!b.is_primary?button("pin","pin",b.pinned?"取消釘選":"釘選 Bot"):""}
   ${button("copy","copy","複製 Bot")}
@@ -211,23 +211,35 @@ function modelFor(bot){
   const id=bot?.preferred_model||state.current_model;
   return Object.hasOwn(state.models,id)?id:"";
 }
-function modelOptions(selected=state.current_model,first=null){
+function isGemini(id){
+  return id?.startsWith("agy:");
+}
+function modelOptions(selected=state.current_model,first=null,chatgptOnly=false){
+  if(chatgptOnly&&isGemini(selected))selected="";
   const prompt=first!==null?`<option value="">${escapeHTML(first)}</option>`:
     selected?"":'<option value="" disabled selected>請重新選擇模型</option>';
-  return prompt+Object.entries(state.models).map(([id,name])=>
-    `<option value="${escapeHTML(id)}" ${id===selected?"selected":""}>${escapeHTML(name)}</option>`).join("");
+  return prompt+[false,true].map(google=>{
+    if(google&&chatgptOnly)return "";
+    const entries=Object.entries(state.models).filter(([id])=>isGemini(id)===google);
+    if(!entries.length)return "";
+    return `<optgroup label="${google?"Gemini · Antigravity CLI":"ChatGPT"}">`+entries.map(([id,name])=>
+    `<option value="${escapeHTML(id)}" ${id===selected?"selected":""}>${escapeHTML(name)}</option>`).join("")+"</optgroup>";
+  }).join("");
 }
 function teamModelField(){
   return `<label>本次模型<select name="model">${modelOptions("","依各 Bot 設定")}</select></label>
-    <small id="team-models"></small>`;
+    <small id="team-models"></small>
+    ${state.gemini_enabled?"<small>選用 Gemini 會將該步驟交給 Google 官方代理，每次啟動計一次。混用模型時，必要的交付成果會跨服務傳送。</small>":""}`;
 }
 // Keep the model choices shown at confirmation stable even if the roster refreshes.
 function bindTeamModels(fixedIds){
   const form=$("#editor"), select=form.elements.model, hint=$("#team-models");
   const roster=new Map(state.bots.map(b=>[b.id,{name:b.name,model:modelFor(b)}]));
   const models=state.models;
+  const ready=id=>isGemini(id)?state.gemini_enabled:state.chatgpt_enabled;
   function selection(validate){
     if(select.value){
+      if(validate&&!ready(select.value))throw Error("請先確認所選方案的用量設定。");
       hint.textContent="所有成員本次統一使用此模型，個別設定不變。";
       return {model:select.value};
     }
@@ -239,6 +251,7 @@ function bindTeamModels(fixedIds){
       return (b?.name||"未知 Bot")+" · "+(models[b?.model]||"模型不可用");
     }).join("\n");
     if(validate&&Object.values(bot_models).includes(""))throw Error("請調整不可用的 Bot 模型，或為本次統一選擇模型。");
+    if(validate&&!Object.values(bot_models).every(ready))throw Error("請先確認各 Bot 所用方案的用量設定。");
     return {model:bot_models[ids[0]],bot_models};
   }
   form.addEventListener("change",()=>selection(false));
@@ -247,6 +260,8 @@ function bindTeamModels(fixedIds){
 }
 function renderModels(){
   $("#model-connect").hidden=state.signed_in;
+  $("#gemini-connect").innerHTML=icon("link")+(state.gemini_enabled?"Gemini 已連接 · 管理":"連接 Gemini");
+  $("#gemini-connect").disabled=state.stopped||!!state.running;
   $("#workspace-model").hidden=!state.signed_in;
   $("#model").hidden=!state.enabled;
   const chosen=current.bot.preferred_model, effective=modelFor(current.bot);
@@ -293,7 +308,8 @@ function controls(){
   document.body.classList.toggle("stopped",state.stopped);
   const b=current.bot, busy=!!state.running, disabled=b.status!=="active";
   $("#delegate").hidden=!b.is_primary;
-  $("#connect").hidden=state.enabled||state.stopped;
+  const google=isGemini(modelFor(b));
+  $("#connect").hidden=state.stopped||state.enabled;
   $("#connect").innerHTML=icon("link")+(state.signed_in?"確認用量設定":"連接 ChatGPT");
   renderModels();
   const missing=state.enabled&&!modelFor(b);
@@ -303,9 +319,11 @@ function controls(){
   $("#send").innerHTML=icon(busy?"stop":"up");
   $("#send").title=busy?"停止目前工作":"送出訊息";
   $("#send").setAttribute("aria-label",$("#send").title);
-  $("#mode").innerHTML=icon("lock")+(state.enabled?'Using ChatGPT plan · <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">管理用量</a>':"對話與記憶儲存在本機");
+  $("#mode").innerHTML=icon("lock")+(google?"Gemini · Antigravity CLI":state.chatgpt_enabled&&modelFor(b)?'Using ChatGPT plan · <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">管理用量</a>':"對話與記憶儲存在本機");
   const notice=$("#notice");
-  notice.textContent=state.stopped?"工作台已全域停止，請從側欄解除停止。":state.reason||(missing?"上次選擇的模型已無法使用，請重新選擇。":disabled?"這個 Bot 已停用，可在詳情中重新啟用。":busy&&(!streaming||!current.turns.some(t=>t.id===state.running))?"有一項工作正在執行，可按停止鍵取消。":"");
+  const problem=google?"":missing||!state.enabled?state.gemini_error||state.reason:
+    state.enabled&&!state.chatgpt_enabled?"請先到 ChatGPT 訂閱設定確認用量，或選用 Gemini。":"";
+  notice.textContent=state.stopped?"工作台已全域停止，請從側欄解除停止。":problem||(missing?"上次選擇的模型已無法使用，請重新選擇。":disabled?"這個 Bot 已停用，可在詳情中重新啟用。":busy&&(!streaming||!current.turns.some(t=>t.id===state.running))?"有一項工作正在執行，可按停止鍵取消。":"");
   notice.hidden=!notice.textContent;
 }
 async function load(id=active){
@@ -377,10 +395,31 @@ async function usageSettings(){
     ${field("per_task","每項任務累計上限",u.per_task,"跨日及手動繼續都會累計")}
     <h3 class="limit-bots">各 Bot 每日上限</h3>
     ${bots.map(b=>field(b.id,b.name,b.daily,"已用 "+b.used+" 次 · "+left(b.used,b.daily))).join("")}
-    <small>僅統計此工作台啟用計數後的請求。實際方案餘額請查看<a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">官方用量 ↗</a>。</small>`,
+    <small>僅統計此工作台啟用計數後的請求。Gemini 每次代理工作計一次，實際用量用 <code>agy usage</code> 查看。ChatGPT 請查看<a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">官方用量 ↗</a>。</small>`,
     "儲存上限",async data=>{
       await api("usage",{daily:Number(data.daily),per_task:Number(data.per_task),
         bots:Object.fromEntries(bots.map(b=>[b.id,Number(data[b.id])]))});
+      await load();
+    });
+}
+function geminiAccount(){
+  closeDrawers();
+  if(state.stopped)return notify("請先解除全域停止。");
+  if(state.gemini_enabled){
+    const names=Object.entries(state.models).filter(([id])=>isGemini(id)).map(([,name])=>name);
+    dialog("Gemini 訂閱設定",`<p>透過 Google Antigravity CLI 使用個人方案。請在主機執行 <code>agy usage</code> 查看用量。</p>
+      <p>可選模型 · ${escapeHTML(names.join("、"))}</p>
+      <small>中斷連接會撤銷使用 Gemini 的自動排程授權，保留模型偏好及 CLI 登入。要更新清單或切換帳號，請先中斷再重新連接。</small>`,
+      "中斷連接",async()=>{await api("gemini/disconnect",{});await load();});
+    return;
+  }
+  dialog("連接 Gemini",`<p>在執行工作台的電腦或 VM 上<a href="https://antigravity.google/docs/getting-started/" target="_blank" rel="noreferrer">安裝 Google Antigravity CLI ↗</a>。<br>本機登入　<code>agy login</code><br>遠端登入　<code>agy login --no-browser</code></p>
+    <p>用 <code>agy usage</code> 查看額度，在 CLI 的 <code>/config</code> 關閉 <b>Use AI Credits</b>。Doremi 無法代查訂閱等級或費用開關。</p>
+    <label class="check"><input type="checkbox" required name="personal">我已登入 Google 個人方案（如 AI Pro 或 Ultra），未使用 API Key 或 Google Cloud 專案。</label>
+    <label class="check"><input type="checkbox" required name="credits_off">我已關閉 AI Credits 超額使用及自動購買。</label>
+    <small>連接時只查登入狀態、用量及可用模型。選用 Gemini 後，Google 代理會收到該次工作內容。一對一對話包含角色、適用的記憶與近期對話。CLI 可能另存歷史，請使用沒有自訂掛鉤或外掛的環境。</small>`,
+    "連接並讀取模型",async data=>{
+      await api("gemini/connect",{personal:!!data.personal,credits_off:!!data.credits_off});
       await load();
     });
 }
@@ -393,12 +432,12 @@ function account(){
     dialog("連接 ChatGPT",`<p>登入後可使用個人方案的內含額度與 Bot 對話。登入不會自動發送訊息。</p>
       <p>每次送出會把目前 Bot 的角色、全域記憶、所屬專案記憶、私人記憶與近期對話傳給 OpenAI。請勿輸入密碼或金鑰。</p>
       <p>${state.reason?escapeHTML(state.reason):"不使用 API Key，也不自動購買 Credits。"}</p>`, "Continue with ChatGPT",()=>auth("login"),footer);
-  } else if(!state.signed_in||state.enabled){
-    dialog("訂閱設定",`<p>${escapeHTML(state.account)}</p><p>${state.enabled?"本次登入已啟用訂閱對話。":escapeHTML(state.reason||"授權已過期，請登出後重新登入。")}</p>
+  } else if(!state.chatgpt_signed_in||state.chatgpt_enabled){
+    dialog("訂閱設定",`<p>${escapeHTML(state.account)}</p><p>${state.chatgpt_enabled?"本次登入已啟用訂閱對話。":escapeHTML(state.reason||"授權已過期，請登出後重新登入。")}</p>
       <p>${usage}</p><small>登出後會撤銷這次授權。本機角色、對話與記憶將會保留。</small>`,"登出",()=>auth("logout"),footer);
   } else {
     dialog("確認訂閱用量",`<p>${escapeHTML(state.account)}<br>${usage}</p>
-      <p>本次登入的所有 Bot 共用 ChatGPT 額度。應用無法直接讀取費用開關，若無法確認，請勿啟用。</p>
+      <p>選用 ChatGPT 的 Bot 共用這個帳號的額度。應用無法直接讀取費用開關，若無法確認，請勿啟用。</p>
       <label class="check"><input type="checkbox" required name="credits">已禁止此應用使用 Credits，或已將此應用每週用量上限設在 100% 以下。</label>
       <label class="check"><input type="checkbox" required name="purchase">已確認自動購買 Credits 關閉。</label>
       <small>啟用後仍需手動發送。訊息、全域記憶、所屬專案記憶、此 Bot 的私人記憶與近期對話會傳給 OpenAI。</small>`,
@@ -472,6 +511,7 @@ async function action(key){
     case "control":return globalControl();
     case "usage":return usageSettings();
     case "account":account();break;
+    case "gemini":geminiAccount();break;
     case "logout":auth("logout");break;
     case "pin":await update({pinned:!b.pinned});break;
     case "primary":await update({is_primary:true});break;
@@ -531,9 +571,11 @@ $("#compose").onsubmit=async e=>{
     return;
   }
   if(state.stopped)return notify("請先解除全域停止。");
+  if(!state.enabled&&state.gemini_error){geminiAccount();return;}
   if(!state.enabled){account();return;}
   if(savingModel)return notify("正在儲存模型，請稍候。");
   if(!modelFor(current.bot))return notify("請先選擇可用的模型。");
+  if(!isGemini(modelFor(current.bot))&&!state.chatgpt_enabled){account();return;}
   const prompt=text.value.trim();
   if(!prompt){text.focus();return;}
   const owner=active, project=current.bot.project, tid=crypto.randomUUID(), model=modelFor(current.bot);
@@ -584,7 +626,7 @@ async function start(){
   sessionStorage.removeItem("draft");sessionStorage.removeItem("draftProject");sessionStorage.removeItem("returnBot");
   if($('meta[name=welcome]').content==="1"){
     dialog("已連接 ChatGPT","<p>符合資格的請求會使用你的 ChatGPT 方案額度。你可以在 ChatGPT 設定中管理用量。</p>","繼續",()=>auth("welcome"));
-  }else if(!state.stopped&&state.signed_in&&!state.enabled)account();
+  }else if(!state.stopped&&state.chatgpt_signed_in&&!state.chatgpt_enabled)account();
 }
 start().catch(err=>notify(err.message));
 async function refreshNotices(){
@@ -595,6 +637,8 @@ async function refreshNotices(){
   if(next.stopped!==state.stopped||next.running||taskUI.route==="notifications"||
       next.bots.find(b=>b.id===active)?.project!==current.bot.project||
       (!savingModel&&(next.current_model!==state.current_model||next.enabled!==state.enabled||
+        next.gemini_enabled!==state.gemini_enabled||next.chatgpt_enabled!==state.chatgpt_enabled||
+        next.chatgpt_signed_in!==state.chatgpt_signed_in||
         next.bots.some(b=>b.preferred_model!==state.bots.find(old=>old.id===b.id)?.preferred_model))))return load();
   showUnread(next.unread);
 }
