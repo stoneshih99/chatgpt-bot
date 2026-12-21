@@ -12,12 +12,14 @@ import re
 import shutil
 import socket
 import sqlite3
+import ssl
 import stat
+import sys
 import tempfile
 import tomllib
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 from zipfile import ZipFile
 
 from app import usage_store
@@ -179,7 +181,20 @@ class _ReleaseRedirects(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-urlopen = build_opener(_ReleaseRedirects).open
+def _release_context():
+    context = ssl.create_default_context()
+    # Some framework Python installations on macOS ship without a default CA file.
+    # Keep explicit trust settings and lazily loaded certificate directories intact.
+    if (sys.platform == "darwin" and not context.cert_store_stats()["x509_ca"]
+            and "SSL_CERT_FILE" not in os.environ and "SSL_CERT_DIR" not in os.environ
+            and not ssl.get_default_verify_paths().capath):
+        context.load_verify_locations(cafile="/etc/ssl/cert.pem")
+    return context
+
+
+def urlopen(request, timeout):
+    opener = build_opener(_ReleaseRedirects, HTTPSHandler(context=_release_context()))
+    return opener.open(request, timeout=timeout)
 
 
 def _fetch(url, size):

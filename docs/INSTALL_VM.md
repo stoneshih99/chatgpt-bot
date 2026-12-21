@@ -22,7 +22,7 @@
 
 請先確認個人電腦能用 OpenSSH 登入自己的 VM。VM 需要一般使用者帳號、systemd 使用者服務、`loginctl`、`tar`、`curl`、CA 憑證及常用 Linux 指令。使用自訂 SSH 埠或金鑰時，請先在自己的 OpenSSH 設定檔設好主機別名，確定平時能用 `ssh 別名` 登入。
 
-1. 在**個人電腦**解壓安裝包。macOS 雙擊 `Install.command`，Windows 雙擊 `Install.cmd`，Linux 桌面雙擊 `Install.desktop`。請保留啟動視窗。
+1. 在**個人電腦**[下載最新版 chatgpt-bot.zip](https://github.com/stoneshih99/chatgpt-bot/releases/latest/download/chatgpt-bot.zip) 並完整解壓。macOS 雙擊 `Install.command`，Windows 雙擊 `Install.cmd`，Linux 桌面雙擊 `Install.desktop`。請保留啟動視窗。
 2. 點「雲端 VM」，在「SSH 目的地」填入 `alice@vm.example.com` 形式的實際位置或 SSH 別名。點「部署或連線」，核對目標後確認。不要在此欄輸入密碼、私鑰、SSH 指令或額外參數。第一次連線應依主機供應商提供的資料核對 SSH 指紋。
 3. 安裝程式透過 SSH 傳送執行所需的程式、相依套件清單、鎖定檔與服務範本。VM 若未啟用 linger，畫面會另行詢問，選擇同意才會透過 `sudo` 為目前帳號啟用。此設定影響該帳號的所有使用者服務。若不同意，安裝會停止。可請管理員依第 3 步處理後重試。
 4. 安裝程式在 VM 建立 `~/chatgpt-bot`，安裝 Python 環境並啟用 `doremi.service`，查驗首頁後建立 SSH 通道。連線及安裝可能分別要求 SSH 驗證。看到「工作台已就緒」後，直接照[驗收步驟](#先驗證常駐再嘗試模型登入)檢查，無須手動上傳或再次安裝服務。

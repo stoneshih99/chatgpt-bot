@@ -1,5 +1,7 @@
 # Doremi ｜ chatgpt-bot
 
+**[下載最新版安裝包（ZIP）](https://github.com/stoneshih99/chatgpt-bot/releases/latest/download/chatgpt-bot.zip)** · [版本說明與 SHA-256](https://github.com/stoneshih99/chatgpt-bot/releases/latest) · [本機一鍵更新](docs/MAINTENANCE.md#更新程式)
+
 Doremi 是單人自架的多 Bot 工作台。你可以為每個 Bot 設定模型、角色與私人記憶，讓同一專案的 Bot 共用規格，並用全域記憶保存個人偏好。使用自己的 ChatGPT 訂閱進行文字對話，或交給主助理分派工作、收集成果並彙整報告。可為獨立步驟開啟平行執行，也能建立群組聊天室和排程。工作台與原生 dot 的資料各自獨立。
 
 [本機安裝](docs/INSTALL_LOCAL.md) · [雲端 VM 部署](docs/INSTALL_VM.md) · [登入與用量](#使用工作台) · [任務看板與委派](#任務看板與委派) · [三層記憶](#bot-與記憶) · [管理與刪除 Bot](#管理與刪除-bot) · [資料與備份](#資料與備份)
@@ -10,7 +12,9 @@ Doremi 是單人自架的多 Bot 工作台。你可以為每個 Bot 設定模型
 
 ## 圖形化安裝與啟動
 
-把 `chatgpt-bot.zip` **完整解壓到自己的固定資料夾**，再雙擊下方對應的檔案。安裝位置和確認選項都能用滑鼠操作，無須輸入指令。
+首次安裝請把 `chatgpt-bot.zip` **完整解壓到自己的固定資料夾**，再雙擊下方對應的檔案。安裝位置和確認選項都能用滑鼠操作，無須輸入指令。
+
+**已用安裝包安裝的使用者**請先停止本機服務或中斷 SSH 通道。開啟原資料夾的安裝程式，依序點「本機維護」→「檢查版本」→「一鍵更新」，完成後重新開啟安裝程式。這只會更新本機程式。[遠端 VM 更新](docs/INSTALL_VM.md#維護遠端資料)需另行操作，Git 工作目錄請使用 Git 更新。
 
 | 使用的電腦 | 開啟檔案 |
 |---|---|

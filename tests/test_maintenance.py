@@ -179,6 +179,35 @@ def test_release_unavailable(monkeypatch, local):
         m.check_release()
 
 
+@pytest.mark.parametrize("platform,custom,loaded,expected", [
+    ("darwin", None, False, True), ("darwin", "SSL_CERT_FILE", False, False),
+    ("darwin", "SSL_CERT_DIR", False, False), ("darwin", None, True, False),
+    ("darwin", "capath", False, False), ("linux", None, False, False),
+])
+def test_release_certificate_fallback(monkeypatch, platform, custom, loaded, expected):
+    import ssl
+    import sys
+    from unittest.mock import Mock
+
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    load = Mock()
+    monkeypatch.setattr(context, "load_verify_locations", load)
+    monkeypatch.setattr(context, "cert_store_stats", lambda: {"x509_ca": int(loaded)})
+    monkeypatch.setattr(ssl, "create_default_context", lambda: context)
+    monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: Mock(capath="/etc/certs" if custom == "capath" else None))
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    if custom and custom != "capath":
+        monkeypatch.setenv(custom, "/custom/trust")
+    assert m._release_context() is context
+    assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
+    if expected:
+        load.assert_called_once_with(cafile="/etc/ssl/cert.pem")
+    else:
+        load.assert_not_called()
+
+
 def test_restore_clears_approvals_and_pauses_schedules(local, tmp_path):
     from app import actions
 

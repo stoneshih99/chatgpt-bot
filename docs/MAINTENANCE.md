@@ -23,11 +23,15 @@
 
 ## 更新程式
 
+可在 [GitHub 正式版](https://github.com/stoneshih99/chatgpt-bot/releases/latest)查看版本說明與 SHA-256。首次安裝請選 [chatgpt-bot.zip](https://github.com/stoneshih99/chatgpt-bot/releases/latest/download/chatgpt-bot.zip)。已有安裝資料夾時請使用下方更新流程，避免直接解壓覆蓋。
+
 圖形安裝程式啟動時會向 [GitHub 公開版本介面](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)查詢一次最新正式版。查詢不附加 GitHub 或 ChatGPT 登入資料，不上傳工作台檔案。網路失敗不影響原有啟動流程。
 
 - **公開版本**　看到「本機維護 · 有更新」後，開啟維護視窗，核對版本，點「一鍵更新」並確認。也可以點「檢查版本」重新查詢。
 - **自動安裝**　預設關閉。勾選「下次開啟安裝程式時，自動安裝較新的 GitHub 正式版」並確認後，後續開啟安裝程式時會直接下載、驗證、備份及安裝較新版本。若已啟動工作台、正在維護或開著其他對話框，請稍後手動更新。取消勾選即可停用。偏好保存在本機 `runtime/auto-update`，不會隨資料庫備份轉移。
 - **本機安裝包**　若專案為私有、沒有公開版本或網路受限，請向可信的發布者取得 `chatgpt-bot.zip` 與獨立提供的 SHA-256。點「選擇本機安裝包」，選取 ZIP 並貼上 64 位十六進位摘要，按確定開始驗證及更新。不要用未受信任的 ZIP 自行計算摘要當作來源證明。
+
+若 macOS 舊版安裝程式顯示「無法連上 GitHub」，但瀏覽器可以開啟[正式版頁面](https://github.com/stoneshih99/chatgpt-bot/releases/latest)，請下載頁面中的 `chatgpt-bot.zip`，複製同一版說明列出的 SHA-256，依上方「本機安裝包」步驟更新。保留 ZIP 原檔，不需要解壓覆蓋或關閉憑證驗證。
 
 只接受較新的正式版，Git 工作目錄請沿用 Git 更新。更新前會檢查 SHA-256、檔名、檔案清單、專案名稱與版本，並在 `runtime/backups/` 的獨立目錄保留舊程式與資料庫。程式檔寫入失敗時會嘗試自動回復。更新完成後請重新雙擊啟動檔，讓安裝程式依新版鎖定檔同步相依套件，可能需要網路。
 
