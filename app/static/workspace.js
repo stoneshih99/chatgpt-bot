@@ -58,6 +58,14 @@ const csrf=$('meta[name=csrf]').content;
 const modal=$("#modal"), content=$("#content"), chat=$("#chat"), text=$("#text");
 let state, current, active, archive=false, toastTimer, version=0, streaming=false, refresh;
 const drafts=new Map();
+function saveDraft(id,project,value){
+  if(!value){
+    drafts.get(id)?.delete(project);
+    return;
+  }
+  if(!drafts.has(id))drafts.set(id,new Map());
+  drafts.get(id).set(project,value);
+}
 const compact=matchMedia("(max-width:960px)");
 const mobile=matchMedia("(max-width:680px)");
 function notify(message) {
@@ -307,10 +315,10 @@ async function load(id=active){
   const choice=next.bots.find(b=>b.id===id)||next.bots.find(b=>b.is_primary);
   const detail=await api("bots/"+choice.id);
   if(seq!==version)return;
-  if(active!==choice.id){
+  if(active!==choice.id||current.bot.project!==detail.bot.project){
     memoryScope="private";
-    if(active)drafts.set(active,text.value);
-    text.value=drafts.get(choice.id)||"";
+    if(active)saveDraft(active,current.bot.project,text.value);
+    text.value=drafts.get(choice.id)?.get(detail.bot.project)||"";
     archive=choice.status==="archived";
     text.style.height="";
   }
@@ -346,7 +354,8 @@ function auth(action){
   if(action==="login"){
     sessionStorage.setItem("returnBot",active);
     sessionStorage.setItem("returnTask",taskUI.route);
-    if(text.value)sessionStorage.setItem("draft",text.value);
+    sessionStorage.setItem("draftProject",current.bot.project);
+    sessionStorage.setItem("draft",text.value);
   }
   form.submit();
 }
@@ -527,12 +536,12 @@ $("#compose").onsubmit=async e=>{
   if(!modelFor(current.bot))return notify("請先選擇可用的模型。");
   const prompt=text.value.trim();
   if(!prompt){text.focus();return;}
-  const owner=active, tid=crypto.randomUUID(), model=modelFor(current.bot);
+  const owner=active, project=current.bot.project, tid=crypto.randomUUID(), model=modelFor(current.bot);
   streaming=true;state.running=tid;controls();
   try{
-    const res=await api("bots/"+owner+"/chat",{turn_id:tid,model,text:prompt,project:current.bot.project},true);
-    drafts.delete(owner);
-    if(active===owner){
+    const res=await api("bots/"+owner+"/chat",{turn_id:tid,model,text:prompt,project},true);
+    if(drafts.get(owner)?.get(project)?.trim()===prompt)saveDraft(owner,project,"");
+    if(active===owner&&current.bot.project===project){
       if(text.value.trim()===prompt){text.value="";resize();}
       current.turns.push({id:tid,prompt,model,status:"running"});conversation();controls();
     }
@@ -547,7 +556,7 @@ $("#compose").onsubmit=async e=>{
         const event=JSON.parse(line);
         if(event.delta){
           answer+=event.delta;
-          if(active===owner&&current.turns.at(-1)?.id===tid){
+          if(active===owner&&current.bot.project===project&&current.turns.at(-1)?.id===tid){
             const follow=chat.scrollHeight-chat.scrollTop-chat.clientHeight<100;
             const output=$("#chat .turn:last-child .answer");
             if(output)output.textContent=answer;
@@ -566,11 +575,13 @@ $("#compose").onsubmit=async e=>{
 async function start(){
   panel(!compact.matches);
   const returning=sessionStorage.getItem("returnBot");
+  const project=sessionStorage.getItem("draftProject");
+  if(returning&&project!==null)saveDraft(returning,project,sessionStorage.getItem("draft"));
   taskUI.restore(sessionStorage.getItem("returnTask")||location.hash.slice(1));
   sessionStorage.removeItem("returnTask");
   await load(returning||location.hash.slice(1));
-  if(returning===active){text.value=sessionStorage.getItem("draft")||"";resize();}
-  sessionStorage.removeItem("draft");sessionStorage.removeItem("returnBot");
+  if(returning===active)resize();
+  sessionStorage.removeItem("draft");sessionStorage.removeItem("draftProject");sessionStorage.removeItem("returnBot");
   if($('meta[name=welcome]').content==="1"){
     dialog("已連接 ChatGPT","<p>符合資格的請求會使用你的 ChatGPT 方案額度。你可以在 ChatGPT 設定中管理用量。</p>","繼續",()=>auth("welcome"));
   }else if(!state.stopped&&state.signed_in&&!state.enabled)account();
@@ -582,6 +593,7 @@ async function refreshNotices(){
   const next=await api("bots");
   if(seq!==version||streaming||modal.open)return;
   if(next.stopped!==state.stopped||next.running||taskUI.route==="notifications"||
+      next.bots.find(b=>b.id===active)?.project!==current.bot.project||
       (!savingModel&&(next.current_model!==state.current_model||next.enabled!==state.enabled||
         next.bots.some(b=>b.preferred_model!==state.bots.find(old=>old.id===b.id)?.preferred_model))))return load();
   showUnread(next.unread);

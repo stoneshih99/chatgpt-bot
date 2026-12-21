@@ -58,6 +58,24 @@ def test_two_parallel_workers_then_qa_and_independent_traces(web, monkeypatch):
     assert sum(e["tokens"] or 0 for e in done["events"]) == 15
 
 
+@pytest.mark.parametrize("code,expected", [(429, "BLOCKED_QUOTA"), (403, "BLOCKED_AUTH")])
+def test_first_parallel_failure_keeps_original_reason(web, code, expected):
+    c, provider, *_ = web
+    enable(web)
+    path = "tasks/" + draft(c, parallel=True).json()["id"]
+    # The mock answers before the other worker has entered its preflight check.
+    provider.replies = [PLAN, code]
+    assert start(c, path).is_success
+    task = wait(c, path)
+    state = get(c, "bots")
+    assert task["status"] == "blocked" and not state["enabled"] and not state["running"]
+    assert state["status"] == expected
+    assert state["reason"] == task["error"] == task["steps"][1]["error"]
+    assert task["steps"][2]["error"] == state["reason"]
+    assert start(c, path, 1).status_code == 403
+    assert len(provider.calls) == 2
+
+
 @pytest.mark.parametrize("quota", [True, False])
 def test_parallel_stop_does_not_leave_a_peer_or_dispatch_qa(web, monkeypatch, quota):
     c, *_ = web
@@ -95,6 +113,32 @@ def test_parallel_stop_does_not_leave_a_peer_or_dispatch_qa(web, monkeypatch, qu
     assert all(s["status"] != "running" for s in item["steps"])
     assert all(s["result"] == s["goal"] for s in item["steps"][1:3])
     assert not get(c, "bots")["running"]
+
+
+def test_second_inflight_failure_does_not_replace_first_blocker(web, monkeypatch):
+    c = web[0]
+    enable(web)
+    path = "tasks/" + draft(c, parallel=True).json()["id"]
+    ready = asyncio.Event()
+
+    async def stream(body):
+        name = json.loads(body["input"][0]["content"]).get("assignment")
+        if not name:
+            yield {"delta": PLAN}
+            return
+        if name == "research-step":
+            await ready.wait()
+            raise Blocked("BLOCKED_AUTH", "second")
+        ready.set()
+        raise Blocked("BLOCKED_QUOTA", "first")
+
+    monkeypatch.setattr(c.app.state.check, "stream", stream)
+    assert start(c, path).is_success
+    task = wait(c, path)
+    state = get(c, "bots")
+    assert {s["error"] for s in task["steps"][1:3]} == {"first", "second"}
+    assert state["status"] == "BLOCKED_QUOTA" and not state["enabled"]
+    assert task["error"] == state["reason"] == "first"
 
 
 def test_room_selection_history_boundaries_and_duplicate_send(web):

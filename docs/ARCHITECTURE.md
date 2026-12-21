@@ -125,6 +125,7 @@ flowchart TB
 ### 用量和停止行為
 
 - **本機上限**以請求次數計算。`limits.reserve` 在同一筆交易檢查工作台每日、各 Bot 每日及單一任務累計上限。平行批次中只要有一項超限，整批不送出。已預留的請求即使中途取消，仍會列入本機計數。
+- **本機還原**由 [usage_store.py](../app/usage_store.py) 在暫存資料庫合併請求紀錄，以 `request_uid` 去重並保留較嚴格的上限。舊版紀錄依日期、原本的列號、Bot 與任務識別碼補上識別值。通過驗證後才替換本機資料庫。
 - **方案額度或授權受限**時停止工作，沒有自動重送、購買 Credits 或切換 API Key 的路徑。用量確認記錄使用者的選擇，無法代替帳號端的費用設定。實際扣抵請依[登入與用量指南](../README.md#使用工作台)核對。
 - **暫停任務**保留已完成成果。手動繼續會增加執行次數，舊的未完成內容保存在 `task_fragments` 供查閱。取消的任務無法繼續。
 - **全域停止**會取消執行中的工作、暫停排程並作廢待審申請。解除停止只解除封鎖，後續操作需另行確認。已發出的請求仍可能計入用量。
@@ -136,7 +137,7 @@ flowchart TB
 
 ```sh
 uv run --locked --python 3.13 python -m pytest -q tests/test_bot_models.py tests/test_workspace.py tests/test_tasks.py tests/test_operations.py tests/test_limits.py
-uv run --locked --python 3.13 --with PySide6-Essentials==6.10.2 python -m pytest -q
+uv run --locked --python 3.13 --with PySide6-Essentials==6.10.2 --with playwright python -m pytest -q -ra
 ```
 
-[個別模型測試](../tests/test_bot_models.py)核對設定保留、過期分頁、平行步驟、手動繼續、群組及排程。完整測試包含圖形安裝程式。這些測試不驗證個別帳號的實際模型資格、費用扣抵或遠端 VM 常駐能力。
+[個別模型測試](../tests/test_bot_models.py)核對設定保留、過期分頁、平行步驟、手動繼續、群組及排程。完整測試包含圖形安裝程式。[草稿測試](../tests/test_drafts.py)使用 Playwright 與本機 Chromium 或 Chrome，缺少瀏覽器或套件時會略過。這些測試不驗證個別帳號的實際模型資格、費用扣抵或遠端 VM 常駐能力。

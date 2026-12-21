@@ -20,6 +20,8 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zipfile import ZipFile
 
+from app import usage_store
+
 from . import install
 
 REPO = "stoneshih99/chatgpt-bot"
@@ -70,7 +72,7 @@ def _snapshot(source, output, *, restoring=False):
 
     try:
         with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as src, \
-                closing(sqlite3.connect(output)) as dest:
+                closing(sqlite3.connect(output.absolute().as_uri(), uri=True)) as dest:
             src.execute("PRAGMA trusted_schema=OFF")
             src.backup(dest, progress=progress)
             dest.execute("PRAGMA trusted_schema=OFF")
@@ -92,6 +94,8 @@ def _snapshot(source, output, *, restoring=False):
                 tables = {row[0] for row in dest.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
                 dest.setconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_TRIGGER, False)
                 with dest:
+                    if _state().exists():
+                        usage_store.merge_previous(dest, _state())
                     if "routines" in tables:
                         dest.execute("UPDATE routines SET enabled=0")
                     if "tool_requests" in tables:
@@ -99,6 +103,8 @@ def _snapshot(source, output, *, restoring=False):
                                      error='還原備份後須重新送審。' WHERE status IN ('pending','running')""")
                     if "tool_grants" in tables:
                         dest.execute("DELETE FROM tool_grants")
+                    if dest.execute("PRAGMA main.foreign_key_check").fetchone():
+                        raise ValueError("還原後的資料關聯驗證失敗，未取代原始資料庫。")
     except sqlite3.Error as exc:
         raise ValueError("無法讀取或驗證 Doremi 資料庫，請檢查備份檔案與磁碟空間。") from exc
 

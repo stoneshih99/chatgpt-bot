@@ -29,4 +29,4 @@
 uv run --locked --python 3.13 python -m pytest -q tests/test_codex_review.py tests/test_actions.py
 ```
 
-測試使用假授權、模擬 Responses 串流及臨時目錄。在有原生 Codex 與 `sandbox-exec` 的 macOS 上，還會限制子程序網路只能連到這次的臨時連接埠，驗證真實 CLI 的協定。已測 CLI 0.169.0。未驗證真實模型資格、費用扣抵或 Linux CLI 實機。
+測試使用假授權、模擬 Responses 串流及臨時目錄。在有原生 Codex 與 `sandbox-exec` 的 macOS 上，還會限制子程序網路只能連到這次的臨時連接埠，驗證真實 CLI 的協定。本次在 CLI 0.177.4 通過離線測試，先前測過 0.169.0。程式接受單獨宣告的 `request_user_input` 或只含此函式的 `message_user` 命名空間，兩種宣告都不會轉送給模型。未驗證真實模型資格、費用扣抵或 Linux CLI 實機。

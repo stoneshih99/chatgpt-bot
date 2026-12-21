@@ -326,6 +326,7 @@ class Maintenance(QDialog):
         path, _ = QFileDialog.getOpenFileName(self, "選擇自己的備份", "", "SQLite (*.sqlite3)")
         if path and self.confirm("確認還原本機資料",
                 "將以所選備份取代目前的 Bot、記憶、對話與任務等資料，並停用排程及作廢舊核准。"
+                "本機與備份的請求紀錄會合併計算，上限採用較嚴格的設定。"
                 "現有資料會先另存於 runtime/backups。\n\n只還原自己信任的備份。確定繼續嗎？"):
             self.run_job("restore", lambda: maintenance.restore(Path(path)))
 

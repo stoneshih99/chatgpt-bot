@@ -205,6 +205,22 @@ async def _official(check, model, text, writer):
     raise ValueError
 
 
+def _review_tools(tools):
+    # The CLI advertises its built-in question function directly or inside
+    # message_user. Neither declaration is forwarded to the model.
+    if tools == []:
+        return True
+    if not isinstance(tools, list) or len(tools) != 1:
+        return False
+    tool = tools[0]
+    if tool.get("type") == "namespace" and tool.get("name") == "message_user":
+        nested = tool.get("tools")
+        if not isinstance(nested, list) or len(nested) != 1:
+            return False
+        tool = nested[0]
+    return tool.get("type") == "function" and tool.get("name") == "request_user_input" and "tools" not in tool
+
+
 async def _once(listener, nonce, check, model, text):
     conn, _ = await asyncio.get_running_loop().sock_accept(listener)
     listener.close()  # No second request or reconnect, even if the CLI tries.
@@ -224,7 +240,7 @@ async def _once(listener, nonce, check, model, text):
         request = json.loads(await reader.readexactly(size))
         # Codex can advertise built-in Q&A even with all environments off. It is never forwarded.
         _require(request["model"] == model and request["stream"] is True
-                 and all(t.get("name") == "request_user_input" for t in request.get("tools", []))
+                 and _review_tools(request.get("tools", []))
                  and all(i.get("role") == "developer" for i in request["input"][:-1]))
         user = request["input"][-1]
         _require(user["role"] == "user" and user["content"] == [{"type": "input_text", "text": text}])

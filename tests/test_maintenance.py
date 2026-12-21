@@ -268,6 +268,117 @@ def test_restore_into_fresh_install_and_failure_before_swap(local, tmp_path, mon
     assert state.read_bytes() == before
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_restore_keeps_daily_bot_and_task_reservations(local, tmp_path, monkeypatch, legacy):
+    from app import limits
+    from app.subscription import Blocked
+
+    state = local / "runtime/state.sqlite3"
+    saved = tmp_path / "before.sqlite3"
+    if legacy:
+        m.backup(saved)  # A release without usage tables.
+    limits.initialize(state)
+    with workspace.connect(state) as db:
+        bot, other = [row[0] for row in db.execute("SELECT id FROM bots LIMIT 2")]
+        db.execute("UPDATE request_limits SET daily=1, per_task=1")
+        db.execute("INSERT INTO bot_limits VALUES(?,1)", (bot,))
+    if not legacy:
+        m.backup(saved)
+    rid, = limits.reserve(state, [bot], "work")
+    limits.report(state, rid, 23)
+    before = saved.read_bytes()
+    for _ in range(2):
+        m.restore(saved)
+        limits.initialize(state)
+        with workspace.connect(state) as db:
+            assert tuple(db.execute("SELECT count(*),sum(tokens) FROM model_requests").fetchone()) == (1, 23)
+            assert limits.task_count(db, "work") == 1
+            assert not db.execute("PRAGMA foreign_key_check").fetchall()
+        with pytest.raises(Blocked) as blocked:
+            limits.reserve(state, [other])
+        assert "工作台每日" in blocked.value.reason
+    assert saved.read_bytes() == before
+    with workspace.connect(state) as db:
+        db.execute("UPDATE request_limits SET daily=0")
+    with pytest.raises(Blocked) as blocked:
+        limits.reserve(state, [bot])
+    assert "每日" in blocked.value.reason
+    monkeypatch.setattr(limits, "today", lambda: "2100-01-01")
+    with pytest.raises(Blocked) as blocked:
+        limits.reserve(state, [other], "work")
+    assert "單一任務" in blocked.value.reason
+    limits.reserve(state, [bot])
+
+
+def test_restore_deduplicates_snapshot_and_protects_stricter_limits(local, tmp_path):
+    from app import limits
+
+    state = local / "runtime/state.sqlite3"
+    limits.initialize(state)
+    with workspace.connect(state) as db:
+        bot = db.execute("SELECT id FROM bots LIMIT 1").fetchone()[0]
+        db.execute("UPDATE request_limits SET daily=3, per_task=0")
+        db.execute("INSERT INTO bot_limits VALUES(?,0)", (bot,))
+    rid, = limits.reserve(state, [bot])
+    old = m.backup(tmp_path / "old.sqlite3")
+    limits.report(state, rid, 11)
+    with workspace.connect(state) as db:
+        db.execute("UPDATE request_limits SET daily=5, per_task=2")
+        db.execute("UPDATE bot_limits SET daily=1")
+        new = workspace.insert(db, workspace.Bot(name="later").model_dump())["id"]
+    limits.reserve(state, [new])
+    for _ in range(2):
+        m.restore(old)
+        with workspace.connect(state) as db:
+            assert tuple(db.execute("SELECT daily,per_task FROM request_limits").fetchone()) == (3, 2)
+            assert db.execute("SELECT daily FROM bot_limits WHERE bot_id=?", (bot,)).fetchone()[0] == 1
+            assert tuple(db.execute("SELECT count(*),sum(tokens),count(bot_id) FROM model_requests").fetchone()) == (2, 11, 1)
+            assert not db.execute("PRAGMA foreign_key_check").fetchall()
+
+
+def test_legacy_usage_survives_upgrade_and_restore_in_either_order(local, tmp_path):
+    from app import limits
+
+    state = local / "runtime/state.sqlite3"
+    with workspace.connect(state) as db:
+        db.executescript("""
+            CREATE TABLE request_limits(id INTEGER PRIMARY KEY,daily INTEGER,per_task INTEGER);
+            INSERT INTO request_limits VALUES(1,5,0);
+            CREATE TABLE bot_limits(bot_id TEXT PRIMARY KEY,daily INTEGER);
+            CREATE TABLE model_requests(id INTEGER PRIMARY KEY,day TEXT,bot_id TEXT,task_id TEXT,tokens INTEGER);
+            INSERT INTO model_requests SELECT 1,'2025-12-31',id,'old-task',9 FROM bots LIMIT 1;
+        """)
+    early = m.backup(tmp_path / "early.sqlite3")
+    with workspace.connect(state) as db:
+        db.execute("INSERT INTO model_requests VALUES(2,'2026-01-01',NULL,NULL,NULL)")
+    m.restore(early)
+    limits.initialize(state)
+    limits.initialize(state)
+    limits.reserve(state, [None])
+    m.restore(early)
+    with workspace.connect(state) as db:
+        assert limits.task_count(db, "old-task") == 1
+        assert tuple(db.execute("""SELECT count(*),count(DISTINCT request_uid),sum(tokens)
+                                   FROM model_requests""").fetchone()) == (3, 3, 9)
+        assert db.execute("SELECT daily FROM request_limits").fetchone()[0] == 5
+
+
+def test_restore_does_not_collapse_distinct_reservations_with_equal_row_ids(local, tmp_path):
+    from app import limits
+
+    state = local / "runtime/state.sqlite3"
+    limits.initialize(state)
+    empty = m.backup(tmp_path / "empty.sqlite3")
+    limits.reserve(state, [None])
+    branch = m.backup(tmp_path / "branch.sqlite3")
+    state.write_bytes(empty.read_bytes())
+    limits.reserve(state, [None])
+    m.restore(branch)
+    m.restore(branch)
+    with workspace.connect(state) as db:
+        assert db.execute("SELECT count(*) FROM model_requests").fetchone()[0] == 2
+
+
 def test_reject_untrusted_release_redirect():
     request = m.Request("https://github.com/stoneshih99/chatgpt-bot/releases/download/v0.2.0/chatgpt-bot.zip")
     redirects = m._ReleaseRedirects()

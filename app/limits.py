@@ -4,7 +4,7 @@ from typing import Annotated
 
 from pydantic import Field, StrictInt
 
-from . import workspace as ws
+from . import usage_store, workspace as ws
 from .subscription import Blocked
 
 Count = Annotated[StrictInt, Field(ge=0, le=999999)]
@@ -22,21 +22,7 @@ def today():
 
 def initialize(path):
     with ws.connect(path) as db:
-        db.executescript("""
-            CREATE TABLE IF NOT EXISTS request_limits (
-                id INTEGER PRIMARY KEY CHECK(id=1), daily INTEGER NOT NULL, per_task INTEGER NOT NULL
-            );
-            INSERT OR IGNORE INTO request_limits VALUES(1,0,0);
-            CREATE TABLE IF NOT EXISTS bot_limits (
-                bot_id TEXT PRIMARY KEY REFERENCES bots ON DELETE CASCADE, daily INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS model_requests (
-                id INTEGER PRIMARY KEY, day TEXT NOT NULL,
-                bot_id TEXT REFERENCES bots ON DELETE SET NULL, task_id TEXT, tokens INTEGER
-            );
-            CREATE INDEX IF NOT EXISTS requests_day ON model_requests(day,bot_id);
-            CREATE INDEX IF NOT EXISTS requests_task ON model_requests(task_id);
-        """)
+        usage_store.initialize(db)
 
 
 def task_count(db, tid):
@@ -69,8 +55,8 @@ def reserve(path, bots, tid=None):
                 count = db.execute("SELECT count(*) FROM model_requests WHERE day=? AND bot_id=?",
                                    (day,bid)).fetchone()[0]
                 check(f"「{row['name']}」每日", row["daily"], count, 1)
-            ids.append(db.execute("INSERT INTO model_requests(day,bot_id,task_id) VALUES(?,?,?)",
-                                  (day,bid,tid)).lastrowid)
+            ids.append(db.execute("""INSERT INTO model_requests(day,bot_id,task_id,request_uid)
+                                     VALUES(?,?,?,hex(randomblob(16)))""", (day,bid,tid)).lastrowid)
         return ids
 
 

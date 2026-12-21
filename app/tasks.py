@@ -261,6 +261,9 @@ async def deliver(path, task, step, previous, check, authorized, rid):
                           WHERE task_id=? AND position=?""", (step["model"],tid,pos))
             event(db,tid,"running",step["goal"],step)
             if not authorized() or not check.enabled:
+                # A sibling can finish before this worker starts its request.
+                if check.status in ("BLOCKED_AUTH", "BLOCKED_QUOTA"):
+                    raise Blocked(check.status, check.detail)
                 raise Blocked("BLOCKED_AUTH","授權已失效，請重新登入並確認用量。")
             if step["model"] not in check.models:
                 raise Blocked("BLOCKED_MODEL","此 Bot 的模型已無法使用，請重新選擇。")
@@ -302,7 +305,7 @@ async def deliver(path, task, step, previous, check, authorized, rid):
         raise
     except Blocked as exc:
         status, error = "blocked", exc.reason
-        if exc.status in ("BLOCKED_AUTH","BLOCKED_QUOTA"):
+        if exc.status in ("BLOCKED_AUTH","BLOCKED_QUOTA") and check.enabled:
             check.status, check.detail, check.enabled = exc.status, exc.reason, False
         raise
     finally:

@@ -23,7 +23,7 @@ FILES = (
     "docs/guide/task-confirm.png", "docs/guide/task-create.png", "docs/guide/task-queued.png",
     "docs/guide/task-running.png", "docs/guide/workbench.png",
     "app/__init__.py", "app/api.py", "app/main.py", "app/subscription.py",
-    "app/limits.py", "tests/test_limits.py",
+    "app/limits.py", "app/usage_store.py", "tests/test_limits.py", "tests/test_drafts.py",
     "app/control.py", "tests/test_control.py", "app/desks.py", "tests/test_desks.py",
     "app/notifications.py", "app/static/notifications.js", "app/static/notifications.css",
     "tests/test_notifications.py", "docs/NOTIFICATIONS.md",

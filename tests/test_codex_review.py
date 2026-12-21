@@ -65,6 +65,15 @@ for line in sys.stdin:
         text=p["input"][0]["text"] if mode!="alter" else "different"
         body={"model":model,"stream":True,"input":[{"role":"developer","content":"local only"},
             {"role":"user","content":[{"type":"input_text","text":text}]}]}
+        question={"type":"function","name":"request_user_input"}
+        namespace={"type":"namespace","name":"message_user","tools":[question]}
+        extra={"type":"function","name":"shell"}
+        if mode=="question":body["tools"]=[question]
+        if mode=="namespace":body["tools"]=[namespace]
+        if mode=="other_tool":body["tools"]=[namespace,extra]
+        if mode=="nested_tool":body["tools"]=[dict(namespace,tools=[question,extra])]
+        if mode=="wrong_namespace":body["tools"]=[dict(namespace,name="other")]
+        if mode=="wrong_type":body["tools"]=[dict(question,type="custom")]
         http=http.client.HTTPConnection("127.0.0.1",url.port)
         auth="invalid" if mode=="unauthorized" else os.environ["DOREMI_ONCE"]
         http.request("POST","/v1/responses",json.dumps(body),{"Authorization":"Bearer "+auth})
@@ -145,13 +154,14 @@ def fake(monkeypatch):
         assert state.proc.returncode is not None and not state.root.exists()
 
 
-@pytest.mark.parametrize("mode", ["ok", "twice"])
+@pytest.mark.parametrize("mode", ["ok", "twice", "question", "namespace"])
 def test_one_approved_request(fake, mode):
     fake.mode = mode
     assert asyncio.run(run()) == RESULT
 
 
-@pytest.mark.parametrize("mode", ["bad_config", "alter", "action", "unauthorized", "illegal_item"])
+@pytest.mark.parametrize("mode", ["bad_config", "alter", "action", "unauthorized", "illegal_item",
+                                  "other_tool", "nested_tool", "wrong_namespace", "wrong_type"])
 def test_refuses_unapproved_actions_and_changed_input(fake, mode):
     fake.mode = mode
     with pytest.raises(ValueError, match="未完成"):
