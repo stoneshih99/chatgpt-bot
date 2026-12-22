@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import Field, StrictBool, StrictInt, ValidationError
 
-from . import library, workspace as ws
+from . import library, profiles, workspace as ws
 
 
 class Note(ws.Input):
@@ -133,8 +133,7 @@ def routes(router, path):
         if not data.confirmed:
             raise HTTPException(403, "請先核對預覽與每位 Bot 的記憶。")
         transfer = parse(data.text)
-        with ws.connect(path) as db:
-            db.execute("BEGIN IMMEDIATE")
+        with profiles.edit(path) as db:
             batch = plan(db,transfer)
             if batch["digest"] != data.digest:
                 raise HTTPException(409, "內容或目標 Bot 已變更，請重新預覽。")

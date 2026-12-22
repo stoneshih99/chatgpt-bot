@@ -6,11 +6,13 @@ from pathlib import Path
 import httpx
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader
 
-from . import limits
+from . import limits, snapshots, sync
 from .api import workspace_routes
 from .control import ensure_open
 from .operations import monitor
@@ -22,21 +24,26 @@ HERE = Path(__file__).resolve().parent
 
 
 def create_app(root, transport=None):
+    snapshots.recover(root)
     http = httpx.AsyncClient(transport=transport, trust_env=False, follow_redirects=False, timeout=30)
     check = SubscriptionCheck(root, http, ORIGIN + "/auth/callback")
     lock = asyncio.Lock()
     running = {}
+    center = sync.Center(root,check,running,lock)
     templates = Environment(loader=FileSystemLoader(HERE), autoescape=True)
     template = templates.get_template("index.html")
 
     @asynccontextmanager
     async def lifespan(app):
         scheduler = asyncio.create_task(monitor(app.state.tick))
+        backups = asyncio.create_task(center.monitor())
         try:
             yield
         finally:
             scheduler.cancel()
-            await asyncio.gather(scheduler, return_exceptions=True)
+            backups.cancel()
+            await asyncio.gather(scheduler, backups, return_exceptions=True)
+            center.disconnect()
             jobs = list(running.values())
             for job in jobs:
                 job.cancel('shutdown')
@@ -47,9 +54,19 @@ def create_app(root, transport=None):
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.check = check
-    router, app.state.tick = workspace_routes(root / "state.sqlite3", check, lock, running)
+    router, tick = workspace_routes(root / "state.sqlite3", check, lock, running)
+    app.state.center = center
+    app.state.tick = lambda now: None if center.restoring or center.capturing else tick(now)
+    center.routes(router)
     app.include_router(router)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request, error):
+        # Never echo a malformed OAuth credential or backup password.
+        if request.url.path.startswith("/api/sync/"):
+            return JSONResponse({"detail":"請確認同步設定與必填欄位。"},status_code=422)
+        return await request_validation_exception_handler(request,error)
 
     @app.middleware("http")
     async def local(request: Request, call_next):
@@ -57,7 +74,17 @@ def create_app(root, transport=None):
             return Response(status_code=403)
         if request.method == "POST" and request.headers.get("origin") != ORIGIN:
             return Response(status_code=403)
-        response = await call_next(request)
+        if center.restoring and request.url.path!="/api/sync" and not request.url.path.startswith("/static/"):
+            return JSONResponse({"detail":"工作台正在還原，請稍後重新整理。"},status_code=409)
+        if (center.capturing and request.method=="POST" and
+                request.url.path not in ("/api/sync/pulse","/api/control/stop")):
+            return JSONResponse({"detail":"正在建立本機快照，請稍後再試。"},status_code=409)
+        track = request.url.path not in ("/api/sync","/api/sync/pulse") and not request.url.path.startswith("/static/")
+        center.active += int(track)
+        try:
+            response = await call_next(request)
+        finally:
+            center.active -= int(track)
         response.headers.update({
             "Referrer-Policy": "same-origin" if request.url.path in ("/", "/subscription") else "no-referrer", "Cache-Control": "no-store",
             "Content-Security-Policy": "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
@@ -66,7 +93,9 @@ def create_app(root, transport=None):
         return response
 
     @app.get("/")
-    async def workspace():
+    async def workspace(request: Request):
+        if any(k in request.query_params for k in ("code","state","error")):
+            return await center.callback(request)
         return HTMLResponse(templates.get_template("workspace.html").render(s=check))
 
     @app.get("/subscription")

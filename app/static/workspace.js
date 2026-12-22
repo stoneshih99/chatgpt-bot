@@ -4,6 +4,7 @@ const escapeHTML = value => String(value ?? "").replace(/[&<>"']/g, ch => ({
   "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
 })[ch]);
 const paths = {
+  cloud:"M6 18a5 5 0 0 1-.3-10 7 7 0 0 1 13.2 2 4 4 0 0 1-.9 8H6Z",
   usage:"M3 20h18M6 16v-4M12 16V4M18 16V8",
   bell:"M5 10a7 7 0 1 1 14 0v4l2 3H3l2-3v-4M10 20a2 2 0 0 0 4 0",
   rooms:"M3 4h14v11H9l-5 4v-4H3zM17 9h4v10h-3v3l-4-3h-3",
@@ -158,6 +159,7 @@ function details(){
   ${state.signed_in?'<select id="bot-model"></select>':`<p>${escapeHTML(b.preferred_model||"沿用工作台預設")}</p>
     <button data-action="account">連接 ChatGPT</button> <button data-action="gemini">連接 Gemini</button>`}</section>
   ${b.status==="active"?'<button class="agent-new" data-task-action="agent-new">新增自主任務</button>':""}
+  ${b.status==="active"?`<button class="action" data-lib-action="profile" data-id="${escapeHTML(b.id)}">${icon("book")}Agent 檔案與 Skills</button>`:""}
   ${memoryPanel(b)}
   <section>${!archived&&!b.is_primary?button("pin","pin",b.pinned?"取消釘選":"釘選 Bot"):""}
   ${button("copy","copy","複製 Bot")}
@@ -523,7 +525,7 @@ async function action(key){
       $("#search").value="";await load(result.id);notify("已複製角色設定。副本未加入專案，僅使用全域記憶。");break;
     }
     case "delete":
-      dialog("永久刪除 Bot",`<p>將刪除 ${escapeHTML(b.name)}、${current.turns.length} 筆對話和 ${current.memories.length} 則私人記憶，以及此 Bot 的各專案私人工作檔、工具授權、申請與回報。共用記憶、群組討論、協作任務、活動紀錄、既有備份與已分享、下載或匯出的檔案副本會保留。此操作無法復原。</p>
+      dialog("永久刪除 Bot",`<p>將刪除 ${escapeHTML(b.name)}、${current.turns.length} 筆對話和 ${current.memories.length} 則私人記憶，以及此 Bot 的 Agent 檔案、私人 Skills、各專案私人工作檔、工具授權、申請與回報。共用記憶、群組討論、協作任務、活動紀錄、既有備份與已分享、下載或匯出的檔案副本會保留。此操作無法復原。</p>
         <label>輸入完整名稱以確認<input name="confirm" required autocomplete="off"></label>`,
         "永久刪除",async data=>{await api("bots/"+active+"/delete",data); drafts.delete(active);active=null;text.value="";await load();closeDrawers();});break;
     case "export":{
@@ -542,6 +544,7 @@ document.addEventListener("click",async e=>{
     if(d.libAction)await libraryUI.act(d.libAction,d.id);
     if(d.toolAction)await actionsUI.act(d.toolAction,d.id);
     if(d.opsAction)await operationsUI.act(d.opsAction,d.id);
+    if(d.syncAction)await syncUI.act(d.syncAction,d.id);
     if(d.taskAction)await taskUI.act(d.taskAction,d.id);
     if(d.scope){
       memoryScope=d.scope;
@@ -629,7 +632,7 @@ async function start(){
     dialog("已連接 ChatGPT","<p>符合資格的請求會使用你的 ChatGPT 方案額度。你可以在 ChatGPT 設定中管理用量。</p>","繼續",()=>auth("welcome"));
   }else if(!state.stopped&&state.chatgpt_signed_in&&!state.chatgpt_enabled)account();
 }
-start().catch(err=>notify(err.message));
+start().then(syncUI.watch).catch(err=>notify(err.message));
 async function refreshNotices(){
   if(!state||document.hidden||streaming||state.running||modal.open)return;
   const seq=version;

@@ -1,36 +1,100 @@
 "use strict";
 const libraryUI=(()=>{
-  const labels={skills:"Skills",desks:"Bot 工作區",files:"專案檔案",templates:"Bot 範本",grok:"Grok 匯入"};
+  const labels={skills:"Agent 與 Skills",desks:"Bot 工作區",files:"專案檔案",templates:"Bot 範本",grok:"Grok 匯入"};
   const esc=value=>escapeHTML(value);
   const action=(key,label,id="",style="")=>
     `<button type="button" class="${style}" data-lib-action="${key}" data-id="${esc(id)}">${label}</button>`;
   const query=name=>"?project="+encodeURIComponent(name);
-  const catalog=name=>api("library"+query(name));
+  const catalog=(name,bid="")=>api("library"+query(name)+"&bot_id="+encodeURIComponent(bid));
+  const scopes={private:"私人",project:"專案",global:"全域"};
+  const target=s=>({bot_id:s.bot_id||"",project:s.project||""});
+  const skillPath=s=>"library/skills/"+s.id+"?"+new URLSearchParams(target(s));
   let page="skills", project="", items, owner, exported;
   const deskPath=bot=>"desks/"+encodeURIComponent(bot.id);
   const deskName=bot=>esc(bot.name)+" · "+esc(bot.project||"未加入專案");
 
-  async function options(name){
-    const {skills,files}=await catalog(name);
+  async function options(name,bid="",scheduled=false){
+    const {skills,files}=await catalog(name,bid);
     const activeSkills=skills.filter(s=>s.enabled);
-    const select=activeSkills.length?`<label>Skill（選填）<select name="skill_id"><option value="">不套用</option>
-      ${activeSkills.map(s=>`<option value="${esc(s.id)}">${esc(s.name)} · v${s.version}</option>`).join("")}</select></label>`:"";
+    const select=activeSkills.length?`<label>指定 Skill（選填）<select name="skill_id"><option value="">不指定</option>
+      ${activeSkills.map(s=>`<option value="${esc(s.id)}">${scopes[s.scope]} · ${esc(s.name)} · v${s.version}</option>`).join("")}</select></label>`:"";
     const attachments=files.length?`<fieldset class="members"><legend>專案檔案 · 最多 3 份，合計 12,000 字</legend>
       ${files.map(f=>`<label class="check"><input type="checkbox" name="file_ids" value="${esc(f.id)}">
         <b>${esc(f.name)}</b><small>v${f.version} · ${f.size} 字</small></label>`).join("")}</fieldset>`:"";
     return select||attachments?select+attachments+
-      "<small>建立任務或排程時會保存當下的版本。執行時，主助理和獲指派的 Bot 都會收到所選內容。</small>":"";
+      (bid?"<small>指定後會固定使用這個版本。留空即可在執行前開啟自主選用。</small>":
+        scheduled?"<small>排程會保留指定的版本，主助理和獲指派的 Bot 都會收到副本。</small>":
+          "<small>主助理和獲指派的 Bot 都會收到指定的版本。若要讓自主執行者各自選用，請留空。</small>"):"";
   }
   function rows(list,empty){
     return list.length?`<ul class="lib-list">${list.join("")}</ul>`:`<div class="lib-empty">${icon("book")}<p>${empty}</p></div>`;
   }
-  function skillList(){
-    return `<div class="lib-tools"><p>建立可重用的工作流程，在新增協作任務時選用。</p>
-      ${action("skill",icon("plus")+"新增 Skill","","solid")}</div>`+
-      rows(items.skills.map(s=>`<li><div><strong>${esc(s.name)}</strong><small>版本 ${s.version}</small></div>
-        <span class="badge ${s.enabled?"":"gray"}">${s.enabled?"啟用中":"已停用"}</span>
-        <div class="lib-actions">${action("skill","編輯與版本",s.id)}${action("export-skill","下載",s.id)}
-          ${action("toggle",s.enabled?"停用":"啟用",s.id)}</div></li>`),"尚未建立 Skill。可以先把常用的步驟和驗收條件存下來。");
+  function skillList(bots){
+    const docs=[["agent","AGENT.md","工作指示","edit"],["memory","MEMORY.md","私人記憶","lock"]];
+    const files=docs.map(([key,name,label,symbol])=>`<article>
+      <div>${icon(symbol)}<strong>${name}</strong></div><small>${label} · ${[...items.profile[key]].length} 字</small>
+      <div class="lib-actions">${action("edit-profile","檢視與編輯",key)}${action("download-profile","下載",key)}</div></article>`).join("");
+    const list=items.skills.map(s=>`<li><div><strong>${esc(s.name)}</strong>
+      <small>${scopes[s.scope]} · v${s.version}${s.description?" · "+esc(s.description):""}</small></div>
+      <span class="badge ${s.enabled?"":"gray"}">${s.enabled?"啟用中":"已停用"}</span>
+      <div class="lib-actions">${action("skill","編輯與版本",s.id)}${action("export-skill","下載",s.id)}
+        ${action("toggle",s.enabled?"停用":"啟用",s.id)}${action("remove-skill","刪除",s.id,"danger")}</div></li>`);
+    return `<div class="lib-tools"><h2>Agent 檔案</h2>
+      <select id="lib-owner" aria-label="選擇 Agent">
+      ${bots.map(b=>`<option value="${esc(b.id)}" ${b.id===owner.id?"selected":""}>${deskName(b)}</option>`).join("")}</select></div>
+      <div class="bot-docs">${files}</div>
+      <div class="lib-tools"><h2>Skills</h2><div class="lib-actions">
+      ${action("import-skill","匯入 SKILL.md")}${action("skill",icon("plus")+"新增 Skill","","solid")}</div></div>
+      <p class="lib-note">自主執行時會依工作目標選用已啟用的流程。同名時優先使用私人、其次專案、最後全域。</p>`+
+      rows(list,"這個 Bot 還沒有可用的流程。新增 Skill，寫下適用時機和執行步驟。");
+  }
+  async function readMarkdown(file,max){
+    if(!/\.md$/i.test(file.name)||file.size>max*4)throw Error("請選擇符合長度限制的 Markdown 檔。");
+    let text;
+    try{text=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer()).replace(/\r\n?/g,"\n");}
+    catch{throw Error("請使用 UTF-8 編碼。");}
+    if(text.includes("\0")||[...text].length>max)throw Error("檔案包含無效字元或超過長度限制。");
+    return text;
+  }
+  function editProfile(key){
+    const doc=items.profile, bot=owner, memory=key==="memory";
+    const name=memory?"MEMORY.md":"AGENT.md", max=memory?100000:4000;
+    const tip=memory?"一則一行，格式為「- [備註] 內容」。支援偏好、事實、規則、備註，續行縮排兩格。純文字會存為一則備註。每則上限 1,000 字，合計 8,000 字。":
+      "這是 Bot 的工作指示，最多 4,000 字。會用於對話和任務，請勿包含密碼或憑證。";
+    dialog("編輯 "+name,`<p>${deskName(bot)}</p>
+      <label>${name}<textarea rows="10" name="markdown" maxlength="${max}" spellcheck="false"></textarea></label>
+      <small>${tip}</small>
+      <label>從 Markdown 載入草稿<input type="file" id="profile-upload" accept=".md"></label>
+      <small>載入只會替換上方草稿。儲存將同步更新此 Bot 的${memory?"全部私人記憶，不影響共用記憶":"工作指示"}。</small>`,
+      "儲存檔案",async data=>{
+        await api("bots/"+bot.id+"/profile",{...doc,[key]:data.markdown});
+        await load();
+      });
+    const area=$("#editor [name=markdown]");
+    area.value=doc[key];
+    $("#profile-upload").onchange=async e=>{
+      const file=e.target.files[0];
+      if(!file)return;
+      try{area.value=await readMarkdown(file,max);}
+      catch(error){notify(error.message);}
+    };
+  }
+  function importSkill(){
+    const input=document.createElement("input");
+    input.type="file";input.accept=".md";
+    input.onchange=async()=>{
+      const file=input.files[0];
+      if(!file)return;
+      try{
+        const text=await readMarkdown(file,4400);
+        const parts=text.match(/^# (.+?) · v\d+\n(?:> ([^\n]+)\n)?\n([\s\S]*)$/);
+        const initial=parts?{name:parts[1],description:parts[2],instructions:parts[3].trimEnd()}:
+          {name:file.name.slice(0,-3),instructions:text};
+        if(initial.instructions.length>4000)throw Error("流程指示最多 4,000 字。");
+        await skill("",initial);
+      }catch(e){notify(e.message);}
+    };
+    input.click();
   }
   function fileList(projects){
     if(!projects.length)return `<div class="lib-empty">${icon("book")}<p>請在啟用中的 Bot 詳情設定專案，才能新增共用檔案。</p>
@@ -103,18 +167,24 @@ const libraryUI=(()=>{
     const bot=bots.find(b=>b.id===owner?.id)||bots.find(b=>b.id===active)||bots[0];
     if(!projects.includes(project))project=projects.includes(current.bot.project)?current.bot.project:projects[0]||"";
     const next=page==="desks"?await api(deskPath(bot)+query(bot.project)):
-      ["templates","grok"].includes(page)?null:await catalog(page==="files"?project:"");
+      page==="skills"?await Promise.all([catalog(bot.project,bot.id),api("bots/"+bot.id+"/profile")]):
+      page==="files"?await catalog(project):null;
     if(seq!==version)return;
-    items=next;
-    if(page==="desks")owner=bot;
+    items=page==="skills"?{...next[0],profile:next[1]}:next;
+    if(page==="desks"||page==="skills")owner=bot;
     container.innerHTML=`<div class="lib"><div class="scopes" role="group" aria-label="選擇資源類別">
       ${Object.entries(labels).map(([key,label])=>`<button data-lib-action="tab" data-id="${key}" aria-pressed="${page===key}">${label}</button>`).join("")}
-      </div>${page==="grok"?'<div id="grok-host"></div>':page==="skills"?skillList():page==="files"?fileList(projects):page==="desks"?deskList(bots):templateList()}</div>`;
+      </div>${page==="grok"?'<div id="grok-host"></div>':page==="skills"?skillList(bots):page==="files"?fileList(projects):page==="desks"?deskList(bots):templateList()}</div>`;
     if(page==="grok")return grokUI.mount($("#grok-host"),download);
     const picker=$("#lib-owner");
-    if(picker)picker.onchange=()=>{
+    if(picker)picker.onchange=async()=>{
+      const previous=owner;
       owner=bots.find(b=>b.id===picker.value);
-      load().catch(e=>notify(e.message));
+      const panel=picker.closest(".lib");
+      panel.inert=true;
+      try{await load();}
+      catch(e){owner=previous;picker.value=owner.id;notify(e.message);}
+      finally{panel.inert=false;}
     };
     const chooser=$("#lib-project");
     if(chooser)chooser.onchange=()=>{
@@ -122,24 +192,34 @@ const libraryUI=(()=>{
       load().catch(e=>notify(e.message));
     };
   }
-  async function skill(id){
-    const versions=id?await api("library/skills/"+id):[];
-    const latest=versions[0]||{};
+  async function skill(id,initial={}){
+    const bot=owner, entry=items.skills.find(s=>s.id===id);
+    const versions=id?await api(skillPath(entry)):[];
+    const latest=versions[0]||initial;
     dialog(id?"編輯 Skill":"新增 Skill",`
+      ${id?`<p>${scopes[entry.scope]} · ${esc(entry.bot_id?bot.name:entry.project||"所有 Bot")}</p>`:
+        `<label>適用範圍<select name="scope"><option value="private">私人 · ${esc(bot.name)}</option>
+        ${bot.project?`<option value="project">專案 · ${esc(bot.project)}</option>`:""}
+        <option value="global">全域 · 所有 Bot</option></select></label>
+        ${bot.project?"":"<small>將 Bot 加入專案後，即可建立專案 Skill。</small>"}`}
       ${id?`<label>載入版本<select id="lib-version">${versions.map((v,i)=>
         `<option value="${i}">v${v.version} · ${esc(v.name)} · ${date(v.created_at)}</option>`).join("")}</select></label>`:""}
       <label>名稱<input name="name" required maxlength="80" value="${esc(latest.name)}"></label>
+      <label>適用時機<input name="description" maxlength="200" value="${esc(latest.description)}" placeholder="例如，需要逐條核對規格與測試證據時"></label>
       <label>流程指示<textarea name="instructions" required maxlength="4000" rows="9"
         placeholder="列出用途、前置條件、輸入、步驟、輸出、驗收方式、失敗處理與限制。">${esc(latest.instructions)}</textarea></label>
-      <small>所有專案都可選用。請勿包含私人資料或憑證。儲存會建立新版本，不影響既有任務或排程。</small>`,
+      <small>Agent 會依名稱和適用時機選用。請確認內容可信，避免填入機密。已指定版本的任務會保留原副本。</small>`,
       id?"儲存新版本":"建立 Skill",async data=>{
-        if(id)data.version=latest.version;
+        if(id){data.version=latest.version;data.scope=entry.scope;}
+        if(data.scope==="private")data.bot_id=bot.id;
+        if(data.scope==="project")data.project=bot.project;
         await api("library/skills"+(id?"/"+id:""),data);
         await load();
       });
     if(id)$("#lib-version").onchange=e=>{
       const v=versions[Number(e.target.value)];
       $("#editor [name=name]").value=v.name;
+      $("#editor [name=description]").value=v.description;
       $("#editor [name=instructions]").value=v.instructions;
     };
   }
@@ -215,15 +295,31 @@ const libraryUI=(()=>{
         page=id;
         return taskUI.act("library",id);
       case "primary":return taskUI.act("chat",state.bots.find(b=>b.is_primary).id);
+      case "profile":
+        owner=state.bots.find(b=>b.id===id);
+        page="skills";
+        return taskUI.act("library");
+      case "edit-profile":return editProfile(id);
+      case "download-profile":return download(id.toUpperCase()+".md",items.profile[id]);
+      case "import-skill":return importSkill();
       case "skill":return skill(id);
+      case "remove-skill":{
+        const s=items.skills.find(s=>s.id===id);
+        dialog("刪除 Skill",`<p>確定刪除${scopes[s.scope]}流程「${esc(s.name)}」的所有版本？已指定版本的任務與排程仍保留副本。</p>`,
+          "永久刪除",async()=>{
+            await api("library/skills/"+id+"/delete",{...target(s),version:s.version});
+            await load();
+          });
+        return;
+      }
       case "toggle":{
         const s=items.skills.find(s=>s.id===id);
-        await api("library/skills/"+id+"/status",{version:s.version,enabled:!s.enabled});
+        await api("library/skills/"+id+"/status",{...target(s),version:s.version,enabled:!s.enabled});
         return load();
       }
       case "export-skill":{
-        const [s]=await api("library/skills/"+id);
-        return download("SKILL.md",`# ${s.name} · v${s.version}\n\n${s.instructions}\n`);
+        const [s]=await api(skillPath(items.skills.find(s=>s.id===id)));
+        return download("SKILL.md",s.markdown);
       }
       case "file":return file(id);
       case "upload":return pick(false);

@@ -10,7 +10,7 @@ import httpx
 from fastapi import HTTPException
 from pydantic import Field, StrictBool, StrictInt
 
-from . import agent, control, library, limits, workspace as ws
+from . import agent, control, library, limits, profiles, workspace as ws
 from .agent import Grant
 from .subscription import Blocked, is_gemini, step_trace
 
@@ -285,6 +285,10 @@ def begin(db, tid, data):
     if data.agent:
         actors = "、".join(b["name"] for b in team if b["id"] in data.agent.bots)
         tools = "、".join(["列出、讀取及檢查副本", *(agent.TOOLS[k] for k in data.agent.tools)])
+        if data.agent.auto_skills and "skill" not in task["resources"] and data.agent.rounds >= 3:
+            tools += "、自主選用 Skill"
+        if data.agent.private_memory:
+            tools += "、帶入私人記憶"
         event(db,tid,"running",f"單次授權 · {actors} · 每位最多 {data.agent.rounds} 輪 · {tools}")
 
 
@@ -337,7 +341,8 @@ async def deliver(path, task, step, previous, check, authorized, rid, grant=None
                 with ws.connect(path) as db:
                     event(db,tid,status,message,dict(step,kind=kind),tokens)
 
-            folder = tempfile.TemporaryDirectory(prefix="doremi-agent-")
+            base = profiles.directory(path.parent,profiles.component(step["bot_id"]),"workspace")
+            folder = tempfile.TemporaryDirectory(prefix="doremi-agent-",dir=base)
             workspace = agent.Workspace(folder.name,task)
             answer, usage, trace = await agent.run(path,task,step,body,grant,check,rid,record,workspace)
             if check.stopped:

@@ -1,6 +1,6 @@
 """Local installer maintenance. Never import or run code from a candidate release."""
 import ast
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 import hashlib
@@ -11,7 +11,6 @@ from pathlib import Path
 import re
 import shutil
 import socket
-import sqlite3
 import ssl
 import stat
 import sys
@@ -22,7 +21,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 from zipfile import ZipFile
 
-from app import usage_store
+from app import snapshots
 
 from . import install
 
@@ -68,47 +67,7 @@ def _recovery_dir():
 
 
 def _snapshot(source, output, *, restoring=False):
-    def progress(status, remaining, total):
-        if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
-            raise RuntimeError("資料庫忙碌中，請先停止工作台再重試。")
-
-    try:
-        with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as src, \
-                closing(sqlite3.connect(output.absolute().as_uri(), uri=True)) as dest:
-            src.execute("PRAGMA trusted_schema=OFF")
-            src.backup(dest, progress=progress)
-            dest.execute("PRAGMA trusted_schema=OFF")
-            dest.execute("PRAGMA journal_mode=DELETE")
-            if (dest.execute("PRAGMA integrity_check").fetchone() != ("ok",)
-                    or dest.execute("PRAGMA foreign_key_check").fetchone()
-                    or dest.execute("SELECT 1 FROM sqlite_schema WHERE type='view'").fetchone()):
-                raise ValueError("資料庫驗證失敗，未還原。")
-            for table, columns in {
-                "bots": {"id", "name", "role", "instructions", "group_name", "status",
-                         "is_primary", "pinned", "created_at"},
-                "memories": {"id", "bot_id", "category", "text", "source", "created_at", "updated_at"},
-                "turns": {"id", "bot_id", "prompt", "reply", "status", "model", "tokens",
-                          "trace", "error", "created_at", "finished_at"},
-            }.items():
-                if not columns <= {row[1] for row in dest.execute(f"PRAGMA table_info({table})")}:
-                    raise ValueError("請選擇完整的 Doremi 工作台備份。")
-            if restoring:
-                tables = {row[0] for row in dest.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
-                dest.setconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_TRIGGER, False)
-                with dest:
-                    if _state().exists():
-                        usage_store.merge_previous(dest, _state())
-                    if "routines" in tables:
-                        dest.execute("UPDATE routines SET enabled=0")
-                    if "tool_requests" in tables:
-                        dest.execute("""UPDATE tool_requests SET status='revoked', finished_at=unixepoch(),
-                                     error='還原備份後須重新送審。' WHERE status IN ('pending','running')""")
-                    if "tool_grants" in tables:
-                        dest.execute("DELETE FROM tool_grants")
-                    if dest.execute("PRAGMA main.foreign_key_check").fetchone():
-                        raise ValueError("還原後的資料關聯驗證失敗，未取代原始資料庫。")
-    except sqlite3.Error as exc:
-        raise ValueError("無法讀取或驗證 Doremi 資料庫，請檢查備份檔案與磁碟空間。") from exc
+    snapshots.snapshot(source, output, previous=_state() if restoring else None)
 
 
 def backup(output):
@@ -298,6 +257,7 @@ def update(data, expected_sha256, expected_version=None):
             recovery = _recovery_dir()
             if _state().exists():
                 backup(recovery / "state.sqlite3")
+                snapshots.copy_exports(_state().parent/"workspaces",recovery/"workspaces")
             # Finish the recovery copy before replacing any installed file.
             changed = []
             paths = tuple(dict.fromkeys((*install.FILES, *files)))

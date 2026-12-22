@@ -113,6 +113,17 @@ def prepare_local(*, run=None, status=print):
     return [str(python), "-m", "app.main"]
 
 
+def connect_existing(target):
+    """Forward only the workbench port. Never run a command on the central host."""
+    if not valid_target(target):
+        raise ValueError("請使用一般帳號與主機名稱或 SSH 別名。")
+    if not shutil.which("ssh"):
+        raise RuntimeError("找不到 OpenSSH 用戶端。")
+    check_port()
+    return ["ssh","-NT","-o","ForwardAgent=no","-o","ServerAliveInterval=30",
+            "-o","ExitOnForwardFailure=yes","-L","127.0.0.1:8751:127.0.0.1:8751",target]
+
+
 def prepare_vm(target, ask, *, run=None, status=print):
     run = run or subprocess.run
     check_port()

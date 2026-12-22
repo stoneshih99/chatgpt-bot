@@ -8,11 +8,15 @@
 
 [下載最新版 chatgpt-bot.zip](https://github.com/stoneshih99/chatgpt-bot/releases/latest/download/chatgpt-bot.zip)，把裡面的 `chatgpt-bot` 資料夾解壓至自己的家目錄。Windows 請先「解壓縮全部」，避免出現兩層同名資料夾。使用原始碼的話，直接開啟含有 `pyproject.toml`、`uv.lock` 和 `app/` 的目錄即可。
 
-[自主任務](AGENT_TASKS.md)的交付副本放在安裝目錄的 `runtime/workspaces/`。圖形備份只保存資料庫內的附件和交付內容，主機上的檔案請另行保管。
+首次啟動會從 SQLite 建立 `runtime/agents/`，內含各 Bot 的工作指示、私人記憶及 Skills 明文。請在「資源庫」的[「Agent 與 Skills」](LIBRARY.md#管理-agent-檔案)編輯。從舊版升級前先備份資料庫，還原後重新啟動即可重建這些檔案。
+
+[自主任務](AGENT_TASKS.md)的交付副本放在安裝目錄的 `runtime/workspaces/`。「本機維護」只備份資料庫。「同步中心」的 Google Drive 加密備份會一併保存主機上的交付副本。
 
 請勿使用共用資料夾。全新安裝包不應含有 `runtime/` 或 `.venv/`。若你已安裝過，請先看[更新與備份](../README.md#資料與備份)，不要直接覆蓋。透過[本機維護](MAINTENANCE.md)還原後，請核對合併的請求次數與上限。
 
 ## 圖形化安裝
+
+已有常駐主機時，另一台電腦選「連接既有工作台」即可。換機要用備份建立本機工作台，請點安裝程式上方「從雲端還原」。詳見[多裝置連線和換機還原](SYNC.md)。
 
 1. Mac 雙擊 `Install.command`，Windows 雙擊 `Install.cmd`，Linux 桌面雙擊 `Install.desktop`。首次會下載缺少的元件，請保留啟動視窗。
 2. 點選「本機電腦」。確認下方顯示的安裝資料夾，點「安裝並啟動」。想換位置時，請在首次安裝前移動整個解壓資料夾，再重新打開安裝程式。

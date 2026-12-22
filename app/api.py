@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import Field, StrictBool
 
-from . import actions, control, desks, gemini, grok, library, limits, notifications, operations, tasks, workspace as ws
+from . import actions, control, desks, gemini, grok, library, limits, notifications, operations, profiles, tasks, workspace as ws
 from .subscription import Blocked, is_gemini
 
 
@@ -137,7 +137,7 @@ def workspace_routes(path, check, lock, running):
 
     @router.post("/bots")
     async def create(data: ws.Bot):
-        with ws.connect(path) as db:
+        with profiles.edit(path) as db:
             return ws.insert(db, data.model_dump())
 
     @router.get("/bots/{bot_id}")
@@ -151,12 +151,12 @@ def workspace_routes(path, check, lock, running):
 
     @router.post("/bots/{bot_id}")
     async def edit(bot_id: str, patch: ws.Update):
-        with ws.connect(path) as db:
+        with profiles.edit(path) as db:
             return ws.update(db, bot_id, patch)
 
     @router.post("/bots/{bot_id}/copy")
     async def copy(bot_id: str):
-        with ws.connect(path) as db:
+        with profiles.edit(path) as db:
             bot = ws.find(db, bot_id)
             base = bot["name"][:68] + " 副本"
             name, number = base, 2
@@ -166,7 +166,7 @@ def workspace_routes(path, check, lock, running):
 
     @router.post("/bots/{bot_id}/delete")
     async def delete(bot_id: str, data: Delete):
-        with ws.connect(path) as db:
+        with profiles.edit(path) as db:
             bot = ws.editable(db, bot_id)
             if bot["status"] != "archived" or bot["name"] != data.confirm or bot["is_primary"]:
                 raise HTTPException(409, "只可刪除已封存且名稱核對相符的 Bot。")
@@ -175,17 +175,17 @@ def workspace_routes(path, check, lock, running):
 
     @router.post("/bots/{bot_id}/memories")
     async def add_memory(bot_id: str, data: ws.Memory):
-        with ws.connect(path) as db:
+        with profiles.edit(path) as db:
             return ws.save_memory(db, bot_id, data)
 
     @router.post("/bots/{bot_id}/memories/{mid}")
     async def edit_memory(bot_id: str, mid: str, data: ws.Memory):
-        with ws.connect(path) as db:
+        with profiles.edit(path) as db:
             return ws.save_memory(db, bot_id, data, mid)
 
     @router.post("/bots/{bot_id}/memories/{mid}/delete")
     async def remove_memory(bot_id: str, mid: str, data: ws.MemoryTarget = ws.MemoryTarget()):
-        with ws.connect(path) as db:
+        with profiles.edit(path) as db:
             return ws.remove_memory(db, bot_id, data, mid)
 
     @router.post("/turns/{turn_id}/stop")
@@ -261,6 +261,7 @@ def workspace_routes(path, check, lock, running):
 
     limits.routes(router, path)
     library.routes(router, path)
+    profiles.routes(router, path)
     grok.routes(router, path)
     tasks.routes(router, path, check, authorized, lock, running)
     actions.routes(router, path, check, authorized, lock, running)

@@ -1,5 +1,5 @@
 .lib{max-width:960px;margin:auto}
-.lib .scopes{grid-template-columns:repeat(5,minmax(0,1fr));max-width:590px;margin:0 0 24px}
+.lib .scopes{grid-template-columns:1.35fr repeat(4,minmax(0,1fr));max-width:660px;margin:0 0 24px}
 .lib-export{margin-top:12px;background:var(--pale);padding:12px;border-radius:10px;color:var(--green)}
 .lib-export code{display:block;margin-top:4px;user-select:all;font-size:12px}
 .lib-tools,.lib-list li,.lib-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
@@ -17,7 +17,6 @@
 .lib-empty{max-width:360px;margin:clamp(42px,12vh,120px) auto;text-align:center;line-height:1.85}
 .lib-empty svg{width:32px;height:32px;color:var(--green);margin-bottom:10px}
 .lib-empty button{color:var(--green);margin-top:12px}
-@media(max-width:560px){.lib .scopes{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:600px){
   .lib-list .lib-actions{flex-basis:100%;margin-left:-8px}
   .lib-list li{gap:7px}
@@ -38,3 +37,18 @@
 .grok-row p{margin:9px 0 0 16px;font-size:13px}
 #grok-confirm label{display:flex;gap:8px;align-items:flex-start;margin:12px 0}
 @media(max-width:560px){.grok-block{padding:14px}.grok-block .lib-tools{align-items:stretch}.grok-row small{display:block;margin-left:16px}}
+.lib-tools h2{font-size:17px}
+.bot-docs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:28px}
+.bot-docs article{border:1px solid var(--line);border-radius:14px;padding:18px 20px 12px}
+.bot-docs article>div:first-child{display:flex;align-items:center;gap:9px}
+.bot-docs svg{color:var(--green)}
+.bot-docs small{display:block;margin-top:6px}
+.bot-docs .lib-actions{margin:10px 0 0 -10px}
+.lib-list li,.lib-tools h2{overflow-wrap:anywhere}
+#editor [name=markdown]{font:14px/1.6 ui-monospace,monospace}
+@media(max-width:650px){
+  .lib .scopes{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .bot-docs{grid-template-columns:1fr;gap:10px;margin-bottom:20px}
+  .bot-docs article{padding:14px 16px 8px}
+  .lib-tools select{width:100%}
+}

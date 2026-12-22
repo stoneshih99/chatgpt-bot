@@ -32,10 +32,21 @@ flowchart TB
 
 兩套安裝不會同步資料。服務只監聽回環位址，請勿公開 8751。**能連到工作台的人即使沒有登入 ChatGPT，也能讀寫工作資料。** ChatGPT 登入負責模型授權，個人電腦與 VM 的存取權限須由使用者管理。
 
+### 多裝置與雲端備份
+
+「連接既有工作台」只做 SSH 本機轉送。各瀏覽器共用主機的訂閱工作階段、執行鎖與資料庫，分頁透過 `/api/sync/pulse` 檢查資料庫異動。工作台編號獨立於訂閱的主機註冊資料。每台安裝只有自己的狀態，沒有離線編輯佇列或雙向合併。
+
+[同步中心](SYNC.md)使用 Google 桌面 OAuth、PKCE、一次性 state 及瀏覽器 Cookie。主機以 `drive.file` 存取應用程式檔案。首次連接下載指定版本的 Restic 和 rclone，核對封裝檔 SHA-256，呼叫前再檢查執行檔。權杖與密碼只留在服務及其備份子程序，重啟後須重新授權。
+
+備份時暫停一般寫入及定時任務觸發，建立一致的 SQLite 快照，複製工作區並建立 SHA-256 清單。完成快照後解除寫入限制，以 Restic 加密、經 rclone 上傳，從版本清單確認新編號。清理舊版需另外開啟，限定本主機和工作台標記。
+
+還原時暫停其他工作，在暫存目錄檢查 Restic 內容、必要檔案、清單、資料表欄位、觸發器、SQLite 完整性與外鍵。合併用量、停用排程、撤銷工具權限、全域停止，重建 Agent 檔案後才替換。`runtime/.restore-pending` 記錄操作，替換失敗時回復舊檔，程序中斷時於下次開啟資料庫前回復。還原完成後清除服務授權、輪替 CSRF，其他分頁須重新整理。
+
 ## 程式如何分工
 
 | 責任 | 程式入口 | 關鍵行為 |
 |---|---|---|
+| 同步中心 | [sync.py](../app/sync.py)、[drive.py](../app/drive.py)、[snapshots.py](../app/snapshots.py) | Google Drive 登入、排程、加密備份及還原 |
 | 安裝及維護 | [gui.py](../tools/gui.py)、[install.py](../tools/install.py)、[maintenance.py](../tools/maintenance.py) | 選擇執行位置、啟動本機服務或建立 SSH 通道，管理本機備份、還原與更新 |
 | 工作台介面 | [workspace.html](../app/workspace.html)、[workspace.js](../app/static/workspace.js) | 顯示 Bot 及目前模型，收集使用者確認，接收聊天串流並更新任務狀態 |
 | 網頁與 API | [main.py](../app/main.py)、[api.py](../app/api.py) | 啟動 FastAPI、掛載靜態檔案與 `/api` 路由，檢查請求來源及 CSRF，管理排程和工作生命週期 |
@@ -43,6 +54,7 @@ flowchart TB
 | 調度、群聊與排程 | [tasks.py](../app/tasks.py)、[operations.py](../app/operations.py) | 檢查團隊與模型，拆解和執行步驟，記錄依賴、交付、群組發言及排程觸發 |
 | 訂閱與用量 | [subscription.py](../app/subscription.py)、[limits.py](../app/limits.py)、[control.py](../app/control.py) | 取得本次授權與可選模型，檢查請求上限，處理模型串流與全域停止 |
 | Gemini 代理 | [gemini.py](../app/gemini.py) | 探測官方 CLI、檢查登入與方案用量、列出 Gemini 模型、派送完整工作並檢查結果 |
+| Agent 檔案 | [profiles.py](../app/profiles.py) | 將 Bot 工作指示、私人記憶和各層 Skill 同步為 Markdown，提供編輯與版本衝突檢查 |
 | 資源與匯入 | [library.py](../app/library.py)、[desks.py](../app/desks.py)、[grok.py](../app/grok.py) | 管理 Skill 版本、專案檔案、私人工作檔、Bot 範本及 Grok 匯入 |
 | 工具與通知 | [actions.py](../app/actions.py)、[codex_review.py](../app/codex_review.py)、[notifications.py](../app/notifications.py) | 核對工具授權及逐筆審批，執行獲准的操作，記錄可回到原工作項目的站內通知 |
 
@@ -110,6 +122,25 @@ flowchart TB
 3. 檔名映射至服務產生的檔案，禁止任意路徑和指令。統計與 JSON 整理僅能呼叫固定本機子程序。工具結果送回同一執行者，驗收失敗可在剩餘輪數內修正。詳見[驗收規則](AGENT_TASKS.md)。
 4. 驗收時重新讀取檔案。通過後保存主機副本與 `agent_artifacts` 內容。下游只收到文字交接及交付檔名，不能讀取另一位執行者的目錄。停止後保留已完成的成果，未完成步驟要重新授權。
 
+### Agent 檔案與 Skills
+
+`GET /api/bots/{bot_id}/profile` 回傳兩份 Markdown 與內容版本，儲存時以 `POST` 核對版本和 Bot 工作狀態。`AGENT.md` 對應 `bots.instructions`，`MEMORY.md` 對應 `memories.bot_id`。一般記憶編輯、範本和 Grok 匯入共用相同資料。SQLite 為準，服務不會執行或採用手動放入目錄的指令。
+
+```text
+runtime/agents/
+  <Bot UUID>/
+    AGENT.md
+    MEMORY.md
+    skills/<Skill UUID>/SKILL.md
+    workspace/<本次步驟暫存目錄>/
+  projects/<專案名稱雜湊>/skills/<Skill UUID>/SKILL.md
+  global/skills/<Skill UUID>/SKILL.md
+```
+
+服務啟動時依資料庫重建 Markdown。`.managed` 記錄相對路徑與內容摘要，日常編輯只寫入有變更的檔案。刪除 Bot 會連動刪除其私人 Skills 與受管理檔案。工作工具只能存取本次步驟內對應到的檔案，不會讀取上層設定檔。
+
+`skills` 在各範圍內限制重名，`skill_versions` 保留名稱、適用時機與指示。舊版流程以原識別碼轉入全域層。手動指定時 `library.snapshot` 保存內容副本。自主選用時 `library.candidates` 只傳送執行者可見的啟用流程摘要，同名依私人、專案、全域排序。模型第一輪可回傳 `load_skill`。伺服器驗證識別碼、版本及可見性後，將指示附加到該步驟後續請求。活動紀錄保留範圍、名稱與版本。私人流程正文不放進團隊共用資源，交接成果仍可能反映流程內容。
+
 ### 定時排程
 
 `operations.monitor` 在服務內約每兩秒檢查一次到期排程。系統在同一筆 SQLite 交易內更新下一次時間、建立符合條件的待辦並寫入 `routine_runs`。以排程 ID 和原定時間識別每次觸發，錯過多個週期只補一筆。
@@ -122,7 +153,7 @@ flowchart TB
 |---|---|---|
 | 直接對話 | 角色與工作指示、全域、同專案及私人記憶、新訊息、同一 Bot 同專案的近期成功對話 | 歷史最多 10 輪、合計 24,000 字。切換模型不會隔開同一 Bot 的歷史 |
 | 協作與排程任務 | 目標、驗收條件、執行者角色與指示、全域與專案記憶、選定的資源副本、該步驟需要的交接內容 | 不讀取私聊與私人記憶。規劃時另附候選成員名稱與角色 |
-| 自主執行 | 協作輸入、檔案清單、本步驟計畫和工具結果 | ChatGPT 執行。只有單 Bot 任務可另勾選自身私人工作檔副本 |
+| 自主執行 | 協作輸入、檔案清單、計畫、工具結果及授權選用的流程 | ChatGPT 執行。只有單 Bot 任務可另勾選自身私人工作檔副本及私人記憶 |
 | 群組聊天 | 共用記憶、角色與指示、本輪訊息及之前的發言、同一群組近期討論 | 送出時固定最近 6 輪已完成討論，合計最多 12,000 字，不含其他群組和私聊 |
 | Codex 程式審查 | 核准的程式文字及審查指示 | 逐筆核准，只審查文字。詳見[審查流程與限制](CODEX_REVIEW.md) |
 
@@ -137,9 +168,11 @@ flowchart TB
 | 程序記憶體 | 登入權杖、模型清單、用量確認、本次排程授權、工作鎖與執行中的工作 | 重新登入並確認用量，需要自動執行的排程要重新授權 |
 | `runtime/state.sqlite3` | Bot、模型偏好、記憶、對話、任務、資源、排程、工具、通知、用量與全域停止狀態 | 保留資料。未完成的執行中對話及任務標為中斷，不自動重送 |
 | `runtime/registration.json`、`runtime/checks.jsonl` | 這台主機的註冊資料與訂閱驗證紀錄 | 留在原主機，不含在圖形介面的資料庫備份中 |
-| `runtime/workspaces/` | 手動匯出及自主執行交付的檔案副本 | 與資料庫分開，還原資料庫不會回復這些檔案 |
+| `runtime/agents/` | Bot 與 Skill 的明文 Markdown、各步驟暫存目錄 | 從資料庫同步受管理檔案，直接修改的內容可能被覆寫 |
+| `runtime/workspaces/` | 手動匯出及自主執行交付的檔案副本 | 同步中心會一併還原，本機維護的資料庫備份不含這些檔案 |
+| `runtime/sync.json`、`runtime/drive-tools/` | 主機編號、上次備份時間、復原路徑及備份工具 | 留在主機，不隨備份移轉 |
 
-資料庫與備份均為明文。請限制所在目錄的存取，勿提交至版本庫或放入安裝包。程式啟動時會補齊缺少的資料表與欄位，請勿讓兩個服務實例共用同一份資料庫。升級或搬移前請先看[資料與備份](../README.md#資料與備份)。
+Google Drive 備份已加密。本機資料庫、暫存、原資料副本與本機維護備份均為明文。請限制所在目錄的存取，勿提交至版本庫或放入安裝包。程式啟動時會補齊缺少的資料表與欄位，請勿讓兩個服務實例共用同一份資料庫。升級或搬移前請先看[資料與備份](../README.md#資料與備份)。
 
 ### 用量和停止行為
 

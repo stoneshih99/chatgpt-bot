@@ -32,9 +32,10 @@ class Worker(QThread):
     approval = Signal(str)
     ready = Signal()
 
-    def __init__(self, target):
+    def __init__(self, target, existing=False):
         super().__init__()
         self.target = target
+        self.existing = existing
         self.stop = Event()
         self.answered = Event()
         self.approved = False
@@ -79,7 +80,10 @@ class Worker(QThread):
     def run(self):
         try:
             options = dict(status=self.progress.emit, run=self.execute)
-            if self.target:
+            if self.existing:
+                self.progress.emit("正在連接既有工作台…")
+                command = install.connect_existing(self.target)
+            elif self.target:
                 command = install.prepare_vm(self.target, self.ask, **options)
             else:
                 command = install.prepare_local(**options)
@@ -356,8 +360,9 @@ class Installer(QWidget):
         self.setWindowIcon(QIcon(str(ART / "brand.svg")))
         self.setObjectName("installer")
         self.setStyleSheet((HERE / "gui.qss").read_text(encoding="utf-8"))
-        self.setMinimumWidth(680)
-        self.resize(736, 574)
+        self.setMinimumWidth(740)
+        self.resize(794, 574)
+        self.recovering = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(36, 26, 36, 25)
         layout.setSpacing(0)
@@ -367,6 +372,8 @@ class Installer(QWidget):
         top.addStretch()
         self.maintenance = Maintenance(self)
         self.maintenance_button = button("本機維護", self.maintenance.open, "help")
+        self.restore_cloud = button("從雲端還原", self.cloud_recovery, "help")
+        top.addWidget(self.restore_cloud)
         top.addWidget(self.maintenance_button)
         top.addWidget(button("安裝說明", self.help, "help"))
         layout.addLayout(top)
@@ -392,6 +399,7 @@ class Installer(QWidget):
         self.local.setChecked(True)
         self.action.setFocus()
         self.vm.toggled.connect(self.select)
+        self.existing.toggled.connect(self.select)
         self.select()
         self.show_form()
 
@@ -408,8 +416,10 @@ class Installer(QWidget):
         choices.setSpacing(16)
         self.local = Choice("local", "本機電腦", "在這台電腦上安裝與使用")
         self.vm = Choice("vm", "雲端 VM", "部署到自己的 Linux 虛擬機")
+        self.existing = Choice("connect", "連接既有工作台", "只連線，不安裝或上傳")
         choices.addWidget(self.local, 1)
         choices.addWidget(self.vm, 1)
+        choices.addWidget(self.existing, 1)
         layout.addLayout(choices)
         layout.addSpacing(18)
         self.field = label("", "field")
@@ -459,21 +469,34 @@ class Installer(QWidget):
         return page
 
     def select(self):
-        vm = self.vm.isChecked()
+        vm = self.vm.isChecked() or self.existing.isChecked()
         self.field.setText("SSH 目的地" if vm else "安裝資料夾")
         self.target.setVisible(vm)
         self.path.setVisible(not vm)
         self.error.hide()
         installed = (install.ROOT / "runtime/state.sqlite3").exists()
         self.action.setText("部署或連線" if vm else ("啟動工作台" if installed else "安裝並啟動"))
+        if self.existing.isChecked():
+            self.action.setText("連接工作台")
         if vm:
             self.target.setFocus()
+
+    def cloud_recovery(self):
+        if self.worker or QMessageBox.question(self,"從雲端還原",
+                "將啟動這個資料夾的本機工作台並開啟同步中心。請在同步中心登入 Google Drive、解鎖並選擇備份。"
+                "此步驟不會取代現有資料。若要還原到 VM，請先連接該 VM。是否繼續？",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)!=QMessageBox.Yes:
+            return
+        self.local.setChecked(True)
+        self.recovering = True
+        self.start()
 
     def help(self):
         QMessageBox.information(self, "安裝說明",
             "本機電腦\n程式和資料會保留在解壓縮的資料夾中。請勿刪除或與他人共用。\n\n"
             "雲端 VM\n請先準備支援 systemd 的個人 Linux VM，以及可登入的一般 SSH 帳號。"
             "主機費用由雲端供應商收取。登入、主機指紋與權限驗證由 OpenSSH 或系統處理。\n\n"
+            "連接既有工作台\n用 SSH 連到已啟動工作台的個人電腦或 VM。換機復原請先連到目標主機，再開啟同步中心。\n\n"
             "工作台啟動後，請保留安裝視窗。使用模型前需自行登入 ChatGPT。")
 
     def start(self):
@@ -481,22 +504,23 @@ class Installer(QWidget):
             return
         self.error.hide()
         target = ""
-        if self.vm.isChecked():
+        if self.vm.isChecked() or self.existing.isChecked():
             target = self.target.text().strip()
             if not install.valid_target(target):
                 self.fail("請填寫一般帳號與主機名稱或 SSH 別名，例如 alice@my-vm。")
                 self.target.setFocus()
                 return
-            if QMessageBox.question(self, "確認雲端部署",
+            if self.vm.isChecked() and QMessageBox.question(self, "確認雲端部署",
                     f"要連線至 {target} 嗎？\n\n將傳送程式檔，在 ~/chatgpt-bot 安裝並啟用個人服務。"
                     "既有安裝會沿用原版本。\n\n不會上傳本機對話或登入資料。VM 使用費由供應商收取。",
                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
                 return
-        self.picture.load(str(ART / ("vm.svg" if target else "local.svg")))
+        self.picture.load(str(ART / ("connect.svg" if self.existing.isChecked() else "vm.svg" if target else "local.svg")))
         self.headline.setText("正在準備工作台…")
         self.bar.show()
         self.detail.setText("如需核對主機或輸入密碼，請依啟動視窗的 SSH 提示操作。" if target
                             else "首次安裝需要下載相依套件，請保持網路連線。")
+        self.restore_cloud.setEnabled(False)
         self.maintenance_button.setEnabled(False)
         self.pages.setCurrentIndex(1)
         self.action.hide()
@@ -504,7 +528,7 @@ class Installer(QWidget):
         self.stop_button.setText("取消安裝")
         self.stop_button.setEnabled(True)
         self.stop_button.show()
-        self.worker = Worker(target)
+        self.worker = Worker(target,self.existing.isChecked())
         self.worker.progress.connect(self.headline.setText)
         self.worker.approval.connect(self.ask)
         self.worker.ready.connect(self.ready)
@@ -525,11 +549,14 @@ class Installer(QWidget):
         remote = bool(self.worker.target)
         self.headline.setText("工作台已就緒")
         self.bar.hide()
-        self.detail.setText(("已連上雲端 VM。中斷連線後，雲端服務仍會執行。" if remote
+        self.detail.setText(("已連上遠端工作台。中斷連線不會停止遠端服務。" if remote
                              else "請保留這個視窗。停止服務後，本機資料仍會保留。") + "\n" + install.URL)
         self.stop_button.setText("中斷連線" if remote else "停止服務")
         self.open_button.show()
-        open_workbench()
+        if self.recovering:
+            QDesktopServices.openUrl(QUrl(install.URL+"#sync"))
+        else:
+            open_workbench()
 
     def stop(self):
         if self.worker:
@@ -551,6 +578,8 @@ class Installer(QWidget):
 
     def show_form(self):
         self.maintenance.refresh()
+        self.restore_cloud.setEnabled(True)
+        self.recovering = False
         self.maintenance_button.setEnabled(True)
         self.pages.setCurrentIndex(0)
         self.stop_button.hide()

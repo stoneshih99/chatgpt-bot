@@ -6,10 +6,17 @@ from uuid import uuid4
 from fastapi import HTTPException
 from pydantic import Field, StrictBool, StrictInt, StringConstraints, field_validator
 
-from . import workspace as ws
+from . import profiles, workspace as ws
 
 
-class Skill(ws.Input):
+class Target(ws.Input):
+    project: str = Field(default="", max_length=60)
+    bot_id: str = Field(default="", max_length=80)
+
+
+class Skill(Target):
+    scope: Literal["global", "project", "private"] = "global"
+    description: str = Field(default="", max_length=200, pattern=r"^[^\x00-\x1f]*$")
     name: str = Field(min_length=1, max_length=80, pattern=r"^[^\x00-\x1f]+$")
     instructions: str = Field(min_length=1, max_length=4000, pattern=r"^[^\x00]+$")
 
@@ -22,7 +29,11 @@ class EditSkill(Skill, Revision):
     pass
 
 
-class Switch(Revision):
+class Selected(Revision, Target):
+    pass
+
+
+class Switch(Selected):
     enabled: StrictBool
 
 
@@ -71,23 +82,41 @@ class Template(Profile):
 
 
 def initialize(path):
-    with ws.connect(path) as db:
-        db.executescript("""
-            CREATE TABLE IF NOT EXISTS skills (
-                id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-                version INTEGER NOT NULL DEFAULT 1, enabled INTEGER NOT NULL DEFAULT 1
-            );
-            CREATE TABLE IF NOT EXISTS skill_versions (
-                skill_id TEXT NOT NULL REFERENCES skills ON DELETE CASCADE,
-                version INTEGER NOT NULL, name TEXT NOT NULL, instructions TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(skill_id,version)
-            );
-            CREATE TABLE IF NOT EXISTS project_files (
-                id TEXT PRIMARY KEY, project TEXT NOT NULL CHECK(project<>''),
-                name TEXT NOT NULL, text TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1,
-                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(project,name)
-            );
-        """)
+    # Upgrade the old globally unique name and its child table in one transaction.
+    with profiles.edit(path, initialize=True) as db:
+        columns = {r["name"] for r in db.execute("PRAGMA table_info(skills)")}
+        legacy = columns and "scope" not in columns
+        if legacy:
+            db.execute("ALTER TABLE skill_versions RENAME TO old_versions")
+            db.execute("ALTER TABLE skills RENAME TO old_skills")
+        db.execute("""CREATE TABLE IF NOT EXISTS skills (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE,
+            version INTEGER NOT NULL DEFAULT 1, enabled INTEGER NOT NULL DEFAULT 1,
+            scope TEXT NOT NULL DEFAULT 'global', project TEXT NOT NULL DEFAULT '',
+            bot_id TEXT REFERENCES bots ON DELETE CASCADE,
+            CHECK ((scope='global' AND project='' AND bot_id IS NULL)
+                OR (scope='project' AND project<>'' AND bot_id IS NULL)
+                OR (scope='private' AND project='' AND bot_id IS NOT NULL))
+        )""")
+        db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS skill_owner_name
+                      ON skills(scope,project,ifnull(bot_id,''),name COLLATE NOCASE)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS skill_versions (
+            skill_id TEXT NOT NULL REFERENCES skills ON DELETE CASCADE,
+            version INTEGER NOT NULL, name TEXT NOT NULL, instructions TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(skill_id,version)
+        )""")
+        if legacy:
+            db.execute("INSERT INTO skills(id,name,version,enabled) SELECT id,name,version,enabled FROM old_skills")
+            db.execute("""INSERT INTO skill_versions(skill_id,version,name,instructions,created_at)
+                       SELECT skill_id,version,name,instructions,created_at FROM old_versions""")
+            db.execute("DROP TABLE old_versions")
+            db.execute("DROP TABLE old_skills")
+        db.execute("""CREATE TABLE IF NOT EXISTS project_files (
+            id TEXT PRIMARY KEY, project TEXT NOT NULL CHECK(project<>''),
+            name TEXT NOT NULL, text TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(project,name)
+        )""")
 
 
 def check_project(db, project):
@@ -104,16 +133,67 @@ def file_row(db, project, fid):
     return dict(row)
 
 
-def snapshot(db, project: str, skill_id: str, file_ids: list[str]) -> dict:
-    """Freeze exactly what the user attached to a new task."""
+def owner(db, project, bot_id):
+    if bot_id:
+        bot = ws.find(db,bot_id)
+        if bot["status"] != "active" or project is not None and bot["project"] != project:
+            raise HTTPException(409, "Bot 狀態或專案已變更，請重新整理。")
+        return bot["project"]
+    if project:
+        check_project(db,project)
+    return project or ""
+
+
+def check_target(db, project, bot_id, sid=None, scope=None):
+    target = "private" if bot_id else "project" if project else "global"
+    if (project and bot_id) or (scope and scope != target):
+        raise HTTPException(422, "請指定正確的 Skill 範圍。")
+    owner(db, project or None, bot_id)
+    if sid and not db.execute("""SELECT 1 FROM skills WHERE id=? AND scope=? AND project=?
+                              AND bot_id IS ?""", (sid,target,project,bot_id or None)).fetchone():
+        raise HTTPException(404, "此範圍找不到這個 Skill。")
+
+
+def visible(db, project, bot_id="", sid=None):
+    return db.execute("""SELECT s.*,v.description FROM skills s JOIN skill_versions v
+        ON v.skill_id=s.id AND v.version=s.version
+        WHERE (s.scope='global' OR s.project<>'' AND s.project=? OR s.bot_id=?)
+        AND (? IS NULL OR s.id=?)
+        ORDER BY CASE s.scope WHEN 'private' THEN 0 WHEN 'project' THEN 1 ELSE 2 END, s.name""",
+        (project,bot_id,sid,sid))
+
+
+def candidates(db, project, bot_id):
+    # Only expose metadata, with the most specific enabled version of a name first.
+    owner(db,project,bot_id)
+    choices = {}
+    for row in visible(db,project,bot_id):
+        if row["enabled"]:
+            choices.setdefault(row["name"].casefold(),
+                               {k:row[k] for k in ("id","name","scope","version","description")})
+    return list(choices.values())
+
+
+def load_skill(db, project, bot_id, choice):
+    # A disabled, changed or shadowed choice cannot be loaded from a stale catalog.
+    if choice not in candidates(db, project, bot_id):
+        return None
+    row = db.execute("SELECT instructions FROM skill_versions WHERE skill_id=? AND version=?",
+                     (choice["id"],choice["version"])).fetchone()
+    return row["instructions"] if row else None
+
+
+def snapshot(db, project: str, skill_id: str, file_ids: list[str], bot_id="") -> dict:
+    """Only a single-Bot task can explicitly pin a private Skill."""
     selected = {}
     if skill_id:
-        row = db.execute("""SELECT s.name,s.version,v.instructions FROM skills s JOIN skill_versions v
-                            ON v.skill_id=s.id AND s.version=v.version WHERE s.id=? AND s.enabled=1""",
-                         (skill_id,)).fetchone()
-        if not row:
-            raise HTTPException(409, "Skill 已停用或不存在，請重新選擇。")
-        selected["skill"] = dict(row)
+        owner(db,project,bot_id)
+        row = visible(db,project,bot_id,skill_id).fetchone()
+        if not row or not row["enabled"]:
+            raise HTTPException(409, "Skill 已停用或不在此範圍內，請重新選擇。")
+        version = db.execute("SELECT name,version,instructions FROM skill_versions WHERE skill_id=? AND version=?",
+                             (skill_id,row["version"])).fetchone()
+        selected["skill"] = dict(version)
     if file_ids:
         if len(file_ids) > 3 or len(set(file_ids)) != len(file_ids):
             raise HTTPException(422, "最多選擇三份不同的專案檔案。")
@@ -134,36 +214,41 @@ def routes(router, path):
     initialize(path)
 
     @router.get("/library")
-    async def catalog(project: str = ""):
+    async def catalog(project: str | None = None, bot_id: str = ""):
         with ws.connect(path) as db:
-            skills = [dict(s) for s in db.execute("SELECT * FROM skills ORDER BY name COLLATE NOCASE")]
+            project = owner(db,project,bot_id)
+            skills = [dict(s) for s in visible(db,project,bot_id)]
             files = []
             if project:
-                check_project(db, project)
                 files = [dict(f) for f in db.execute("""SELECT id,name,version,length(text) AS size,updated_at
                          FROM project_files WHERE project=? ORDER BY name""", (project,))]
             return {"skills": skills, "files": files}
 
     @router.get("/library/skills/{sid}")
-    async def history(sid: str):
+    async def history(sid: str, project: str = "", bot_id: str = ""):
         with ws.connect(path) as db:
-            items = [dict(r) for r in db.execute("""SELECT name,version,instructions,created_at
+            check_target(db,project,bot_id,sid)
+            items = [dict(r) for r in db.execute("""SELECT name,version,description,instructions,created_at
                      FROM skill_versions WHERE skill_id=? ORDER BY version DESC""", (sid,))]
             if not items:
                 raise HTTPException(404, "找不到這個 Skill。")
+            for item in items:
+                item["markdown"] = profiles.skill_markdown(item)
             return items
 
     def save_skill(data, sid=None):
-        with ws.connect(path) as db:
+        with profiles.edit(path) as db:
+            check_target(db,data.project,data.bot_id,sid,data.scope)
             if sid:
                 changed(db.execute("UPDATE skills SET name=?,version=version+1 WHERE id=? AND version=?",
                                    (data.name, sid, data.version)))
                 version = data.version + 1
             else:
                 sid, version = str(uuid4()), 1
-                db.execute("INSERT INTO skills(id,name) VALUES(?,?)", (sid, data.name))
-            db.execute("INSERT INTO skill_versions(skill_id,version,name,instructions) VALUES(?,?,?,?)",
-                       (sid, version, data.name, data.instructions))
+                db.execute("INSERT INTO skills(id,name,scope,project,bot_id) VALUES(?,?,?,?,?)",
+                           (sid,data.name,data.scope,data.project,data.bot_id or None))
+            db.execute("INSERT INTO skill_versions(skill_id,version,name,instructions,description) VALUES(?,?,?,?,?)",
+                       (sid, version, data.name, data.instructions, data.description))
             return {"id": sid, "version": version}
 
     @router.post("/library/skills")
@@ -177,9 +262,17 @@ def routes(router, path):
     @router.post("/library/skills/{sid}/status")
     async def toggle(sid: str, data: Switch):
         with ws.connect(path) as db:
+            check_target(db,data.project,data.bot_id,sid)
             changed(db.execute("UPDATE skills SET enabled=? WHERE id=? AND version=?",
                                (data.enabled, sid, data.version)))
             return {"enabled": data.enabled}
+
+    @router.post("/library/skills/{sid}/delete")
+    async def delete_skill(sid: str, data: Selected):
+        with profiles.edit(path) as db:
+            check_target(db,data.project,data.bot_id,sid)
+            changed(db.execute("DELETE FROM skills WHERE id=? AND version=?", (sid,data.version)))
+            return {"deleted":sid}
 
     @router.post("/library/files")
     async def create_file(data: Document):
@@ -220,5 +313,5 @@ def routes(router, path):
     @router.post("/library/templates/import")
     async def import_bot(data: Template):
         bot = ws.Bot(name=data.name, role=data.role, instructions=data.instructions)
-        with ws.connect(path) as db:
+        with profiles.edit(path) as db:
             return ws.insert(db, bot.model_dump())

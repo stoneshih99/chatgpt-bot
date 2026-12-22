@@ -112,3 +112,41 @@ def test_failure_returns_to_form(window, monkeypatch):
     wait_for(lambda: window.worker is None)
     assert window.action.isEnabled() and "8751" in window.error.text()
     gui.open_workbench.assert_not_called()
+
+
+def test_existing_workbench_only_opens_tunnel(window,monkeypatch):
+    monkeypatch.setattr(install,"prepare_vm",Mock(side_effect=AssertionError("deployed")))
+    monkeypatch.setattr(install,"connect_existing",Mock(return_value=["ssh"]))
+    def launch(cmd,*,remote,on_ready,stop):
+        assert remote and cmd==["ssh"]
+        on_ready()
+        stop.wait(3)
+    monkeypatch.setattr(install,"launch",launch)
+    click(window.existing)
+    assert window.target.isVisible() and window.action.text()=="連接工作台"
+    window.target.setText("alice@central")
+    click(window.action)
+    wait_for(lambda:window.open_button.isVisible())
+    install.connect_existing.assert_called_once_with("alice@central")
+    assert not install.prepare_vm.called
+    click(window.stop_button)
+    wait_for(lambda:window.worker is None)
+
+
+def test_recover_shortcut_opens_local_sync_center(window,monkeypatch):
+    def launch(cmd,*,remote,on_ready,stop):
+        assert not remote
+        on_ready()
+        stop.wait(3)
+    opener=Mock()
+    monkeypatch.setattr(gui,"QDesktopServices",opener)
+    monkeypatch.setattr(QMessageBox,"question",lambda *_:QMessageBox.Yes)
+    monkeypatch.setattr(install,"prepare_local",lambda **kw:["local"])
+    monkeypatch.setattr(install,"launch",launch)
+    click(window.vm)
+    click(window.restore_cloud)
+    wait_for(lambda:window.open_button.isVisible())
+    assert opener.openUrl.call_args.args[0].toString()==install.URL+"#sync"
+    click(window.stop_button)
+    wait_for(lambda:window.worker is None)
+    assert not window.recovering

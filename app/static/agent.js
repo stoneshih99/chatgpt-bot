@@ -36,7 +36,7 @@ const agentUI=(()=>{
     async function resources(){
       const bot=bots.find(b=>b.id===picker.value);
       section.replaceChildren();
-      const [html,desk]=await Promise.all([libraryUI.options(bot.project),
+      const [html,desk]=await Promise.all([libraryUI.options(bot.project,bot.id),
         api("desks/"+encodeURIComponent(bot.id)+"?project="+encodeURIComponent(bot.project))]);
       if(picker.value!==bot.id)return;
       section.innerHTML=html+(desk.files.length?`<fieldset class="members"><legend>這個 Bot 的私人工作檔</legend>
@@ -58,6 +58,9 @@ const agentUI=(()=>{
       ${single?`<input type="hidden" name="executor" value="${esc(team[0].id)}">`:
         `<fieldset class="members"><legend>指定自主執行的 Bot</legend>${team.map(b=>`<label class="check"><input type="checkbox" name="executor" value="${esc(b.id)}" ${item.agent_bots.includes(b.id)?"checked":""}>${esc(b.name)}${b.id===item.team[0].id?"（彙整時）":""}</label>`).join("")}</fieldset>`}
       <small>執行者限 ChatGPT。每位 Bot 使用獨立目錄，可列出、讀取及檢查本次檔案。其他 Bot 不會取得這些工具權限。</small>
+      ${item.resources.skill?"":`<label class="check"><input type="checkbox" name="auto_skills" checked>讓每位 Agent 自主選用 Skill</label>
+      <small>先傳送私人、專案與全域流程的名稱和用途，選中後才傳送步驟。選用占一輪，輪數低於 3 時略過。</small>`}
+      ${single?'<label class="check"><input type="checkbox" name="private_memory">本次帶入此 Bot 的私人記憶（MEMORY.md）</label>':""}
       <label class="check"><input type="checkbox" name="capability" value="write_file" ${file?"checked":""}>允許寫入並交付檔案（每位 1 至 4 份）</label>
       <label class="check"><input type="checkbox" name="capability" value="text_stats">文字統計</label>
       <label class="check"><input type="checkbox" name="capability" value="json_format">JSON 整理</label>
@@ -92,7 +95,7 @@ const agentUI=(()=>{
       if(!bots.length)throw Error("請指定至少一位自主執行的 Bot。");
       if(bots.some(id=>isGemini(selection.bot_models?.[id]||selection.model)))throw Error("請為自主執行者選擇 ChatGPT 模型。");
       if(item.resources.deliverable?.name&&!tools.includes("write_file"))throw Error("指定交付檔名時須允許寫入副本。");
-      return {bots,tools,rounds:form.elements.rounds.valueAsNumber,confirmed:confirm.checked};
+      return {bots,tools,auto_skills:data.has("auto_skills"),private_memory:data.has("private_memory"),rounds:form.elements.rounds.valueAsNumber,confirmed:confirm.checked};
     };
   }
 

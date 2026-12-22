@@ -12,7 +12,7 @@ const taskUI=(()=>{
   const badge=status=>`<span class="task-state ${status}">${esc(labels[status]||status)}</span>`;
   const action=(key,name,style="",id="")=>`<button class="${style}" data-task-action="${key}" data-id="${esc(id)}">${name}</button>`;
   function restore(hash){
-    route=/^((tasks|rooms)(\/[a-f0-9-]{36})?|activity|tools|library(\/grok)?|routines|notifications)$/.test(hash)?hash:"";
+    route=/^((tasks|rooms)(\/[a-f0-9-]{36})?|activity|tools|library(\/grok)?|routines|sync|notifications)$/.test(hash)?hash:"";
   }
   function leave(){
     route="";previousRoute="";task=null;
@@ -30,7 +30,7 @@ const taskUI=(()=>{
       dialog("尚無可委派的 Bot",`<p>請先新增或啟用一位與 ${esc(primary.name)} 同專案的 Bot。未加入專案的主助理可以委派給其他未加入專案的 Bot。</p>`,"查看主助理",()=>open("",primary.id));
       return;
     }
-    const options=await libraryUI.options(primary.project);
+    const options=await libraryUI.options(primary.project,"",scheduled);
     dialog(scheduled?"新增排程":"新增協作任務",`
       <div class="lead-row">${avatar(primary)}<div><b>${esc(primary.name)} 調度</b><small>${esc(project(primary.project))}</small></div></div>
       <label>任務目標<textarea name="goal" rows="3" required maxlength="4000" placeholder="例如：整理改版需求，提出實作方案並檢查風險。">${esc(initial)}</textarea></label>
@@ -78,7 +78,7 @@ const taskUI=(()=>{
       ${agentUI.fields(item,participants)}
       <p class="call-limit">這次最多使用 <b id="max-calls">${max} 次</b>本機請求，依所選方案扣抵。</p>
       ${item.attempt?"<p>保留已完成的成果。未完成的步驟會從頭執行，請重新核對工具權限。</p>":""}
-      <small>目標、驗收條件、附件、角色設定、全域及專案記憶會傳給所選服務。只將指定的前置成果交給後續成員，不讀取私人記憶或對話。請勿填入機密。</small>`,
+      <small>目標、驗收條件、附件、角色設定、全域及專案記憶會傳給所選服務。${single?"僅在勾選後傳送私人記憶，不帶入私聊。":"只將指定的前置成果交給後續成員，不讀取私人記憶或對話。"}請勿填入機密。</small>`,
       "確認執行",async data=>{
         const models=single?{model:data.model}:selection();
         const agent=permission(models);
@@ -182,12 +182,12 @@ const taskUI=(()=>{
     const changed=route!==previousRoute;
     if(changed)container.replaceChildren();
     const page=route.split("/")[0];
-    const title=({notifications:"通知中心",activity:"活動紀錄",rooms:"群組聊天",routines:"定時排程",library:"資源庫",tools:"審批中心"})[page]||
+    const title=({sync:"同步中心",notifications:"通知中心",activity:"活動紀錄",rooms:"群組聊天",routines:"定時排程",library:"資源庫",tools:"審批中心"})[page]||
       (route==="tasks"?"任務看板":"任務詳情");
     $("#work header [data-task-action=new]").hidden=!["tasks","activity"].includes(page);
     $("#work-title").textContent=title;document.title=title+" ｜ Doremi";
     if(!["tasks","activity"].includes(page)){
-      const ui=({notifications:notificationsUI,library:libraryUI,tools:actionsUI})[page]||operationsUI;
+      const ui=({sync:syncUI,notifications:notificationsUI,library:libraryUI,tools:actionsUI})[page]||operationsUI;
       await ui.render(container,seq,route,changed);
       if(seq===version)previousRoute=route;
       return;
@@ -214,7 +214,7 @@ const taskUI=(()=>{
   async function act(key,id){
     switch(key){
       case "board":case "activity":return open(key==="board"?"tasks":"activity");
-      case "notifications":case "tools":case "routines":return open(key);
+      case "sync":case "notifications":case "tools":case "routines":return open(key);
       case "library":return open(id==="grok"?"library/grok":"library");
       case "rooms":return open(id?"rooms/"+id:"rooms");
       case "schedule":return compose("",true);

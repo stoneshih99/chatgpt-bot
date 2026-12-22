@@ -110,3 +110,14 @@ def test_linger_consent_rechecks_setup_and_forwards_only_loopback(monkeypatch):
     assert calls[0] == calls[2]
     assert calls[1][-1] == 'sudo loginctl enable-linger "$(id -un)"'
     assert calls[3][-3:] == ["-L", "127.0.0.1:8751:127.0.0.1:8751", "alice@my-vm"]
+
+
+def test_connect_existing_never_deploys(monkeypatch):
+    monkeypatch.setattr(install,"check_port",lambda:None)
+    monkeypatch.setattr(install.shutil,"which",lambda _:"ssh")
+    monkeypatch.setattr(install,"vm_archive",lambda:pytest.fail("must not upload"))
+    command=install.connect_existing("alice@central")
+    assert command[:2]==["ssh","-NT"]
+    assert command[-3:]==["-L","127.0.0.1:8751:127.0.0.1:8751","alice@central"]
+    with pytest.raises(ValueError):
+        install.connect_existing("alice@central -L other")
