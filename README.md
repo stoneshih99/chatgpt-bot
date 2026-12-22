@@ -8,7 +8,7 @@ Doremi 是單人自架的多 Bot 工作台。你可以為每個 Bot 設定模型
 
 **第一次使用請看[圖文操作手冊](docs/USER_GUIDE.md)**，從安裝、設定模型，到讓四個 Bot 分工並核對成果。離線閱讀時請保留同一目錄下的 `guide/` 圖片資料夾。
 
-[各 Bot 的模型設定與範例](docs/BOT_MODELS.md) · [系統架構與資料流](docs/ARCHITECTURE.md)
+[各 Bot 的模型設定與範例](docs/BOT_MODELS.md) · [系統架構與資料流](docs/ARCHITECTURE.md) · [開發協作與 Commit、PR 規則](https://github.com/stoneshih99/chatgpt-bot/blob/main/CONTRIBUTING.md)
 
 ## 圖形化安裝與啟動
 

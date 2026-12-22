@@ -56,6 +56,7 @@ git diff --check
 
 ## 文件與交付
 
+- 提交程式碼或建立 PR 時遵循 [開發協作指南](CONTRIBUTING.md)，標題用繁體中文的 `[類型] 動詞＋具體變更`，PR 說明依 [範本](.github/pull_request_template.md)列出驗證結果與限制。
 - 使用流程變更時同步更新 [README.md](README.md) 及受影響的[本機安裝指南](docs/INSTALL_LOCAL.md)或[雲端 VM 指南](docs/INSTALL_VM.md)。驗證紀錄要標明測試環境，避免將模擬結果當成真實模型或雲端部署結果。
 - 需要交付安裝包時，執行 `python3 tools/package.py` 產生 `dist/chatgpt-bot.zip`。新增必要檔案時，核對 `tools/package.py` 的 `FILES` 與 `tools/install.py` 的 `VM_FILES`。從全新解壓目錄驗證安裝包，不要直接壓縮工作目錄。
 - 交付前檢查變更範圍及測試結果。只在使用者授權的範圍內提交、推送或部署，並說明尚未完成的驗證。
