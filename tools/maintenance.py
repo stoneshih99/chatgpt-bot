@@ -105,6 +105,8 @@ def restore(source):
                 # Preserve even a damaged original, so it can be recovered separately.
                 shutil.copyfile(state, previous)
                 previous.chmod(0o600)
+            # Do not publish a restored database as edits to a newer GitHub baseline.
+            (state.parent / "github-sync.json").unlink(missing_ok=True)
             os.replace(incoming, state)
             return previous
 

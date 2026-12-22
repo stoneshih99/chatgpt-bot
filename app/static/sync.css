@@ -33,3 +33,11 @@
   .sync-line{gap:8px}
   .sync-actions button{flex:auto}
 }
+.github{overflow-wrap:anywhere}
+.github h3{font-size:16px;margin:22px 0 5px}
+.github .sync-actions:last-child{margin-bottom:0}
+.gh-conflict{border-top:1px solid var(--line);padding-top:14px;overflow-wrap:anywhere}
+.gh-conflict small{display:block;margin:10px 0 4px;color:var(--muted)}
+.gh-conflict pre{white-space:pre-wrap;background:var(--side);border-radius:10px;font-size:13px;max-height:180px;overflow:auto;padding:12px;margin-bottom:10px}
+.gh-conflict summary{cursor:pointer;font-size:13px;color:var(--green)}
+#gh-bots{max-height:170px;overflow:auto;padding:0 12px;background:var(--side);border-radius:10px;overflow-wrap:anywhere}

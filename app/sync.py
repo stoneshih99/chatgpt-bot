@@ -14,7 +14,7 @@ from fastapi import HTTPException, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StrictInt
 
-from . import drive, snapshots
+from . import drive, gitsync, snapshots
 
 
 class Input(BaseModel):
@@ -76,6 +76,7 @@ class Center:
         self.policy = Schedule(hours=0, prune=False, daily=30, monthly=12)
         self.due = None
         self.rows = []
+        self.github = gitsync.GitSync(self)
         self.path = root / "sync.json"
         if self.path.exists():
             snapshots.safe(self.path)
@@ -108,6 +109,7 @@ class Center:
     def status(self):
         return {
             **self.info,
+            "github": self.github.status(),
             "email": self.email,
             "unlocked": self.password is not None,
             "error": self.error,
@@ -119,11 +121,12 @@ class Center:
         }
 
     @asynccontextmanager
-    async def operation(self, title):
+    async def operation(self, title, *, github=False):
         if self.busy:
             raise HTTPException(409, "另一項同步操作正在進行。")
         self.busy = title
-        self.error = ""
+        if not github:
+            self.error = ""
         try:
             yield
         except HTTPException:
@@ -219,6 +222,7 @@ class Center:
                 # No repeated unattended uploads when credentials or storage have failed.
                 self.due = None
                 self.policy.hours = 0
+        await self.github.tick(now)
 
     async def monitor(self):
         while True:
@@ -228,6 +232,7 @@ class Center:
     async def activate(self, stage):
         # Once the swap starts, finish invalidating sessions even if the client disconnects.
         old = await asyncio.to_thread(snapshots.restore, self.root, stage)
+        self.github.disconnect()
         self.check.stopped = True
         self.check.disconnect_gemini()
         self.check.scheduled_grants.clear()
@@ -261,6 +266,8 @@ class Center:
         return {"recovery": self.info["recovery"]}
 
     def routes(self, router):
+        self.github.routes(router)
+
         @router.get("/sync")
         async def status():
             return self.status()

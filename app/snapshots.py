@@ -244,6 +244,8 @@ def restore(root, stage):
             for part in PARTS:
                 os.replace(root / part, old / part)
                 os.replace(incoming / part, root / part)
+            # A restored DB must re-confirm its GitHub pairing before the next push.
+            (root / "github-sync.json").unlink(missing_ok=True)
             journal.unlink()
         except Exception:
             recover(root)

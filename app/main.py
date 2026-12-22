@@ -43,6 +43,7 @@ def create_app(root, transport=None):
             scheduler.cancel()
             backups.cancel()
             await asyncio.gather(scheduler, backups, return_exceptions=True)
+            center.github.disconnect()
             center.disconnect()
             jobs = list(running.values())
             for job in jobs:

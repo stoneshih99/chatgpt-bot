@@ -140,6 +140,8 @@ ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:8751:127.0.0.1:8751 user@vm.exa
 
 ## 維護遠端資料
 
+要在獨立安裝的 VM 和本機同步 Bot，請在兩邊的[同步中心](SYNC.md#github-私人儲存庫)加入同一個 GitHub 私人儲存庫。VM 需能以 HTTPS 存取 `api.github.com`。權杖和同步密碼會經 SSH 通道交給 VM，停止服務後需重新連接。手動替換 VM 的資料庫時，請在停機期間一併移開 `runtime/github-sync.json`，以免下次連接沿用舊的比對基準。
+
 使用中的 VM 可從[同步中心](SYNC.md)加密備份至 Google Drive，含工作台資料庫及 `runtime/workspaces/`。OAuth 用戶端資料和密碼會經 SSH 通道送到 VM。請信任並保護這台主機。工具下載和雲端存取需要 VM 能透過 HTTPS 連到 GitHub、rclone 和 Google。主機服務重新啟動後，需重新連接 Google Drive 並設定自動備份。還原到 VM 時請先連上目標主機，在側欄進入「同步中心」。下列手動維護步驟另適用於離線資料庫備份。
 
 [通知中心](NOTIFICATIONS.md)及[全域停止](../README.md#停止與恢復工作)作用於連線中的 VM。批次停止後可以關閉 SSH 通道，重連時仍會保留停止狀態。[自主任務](AGENT_TASKS.md)的交付檔案與工作區「匯出至主機」都會在 VM 的 `~/chatgpt-bot/runtime/workspaces/` 建立副本，請另行管理。選用的[Codex 程式審查](CODEX_REVIEW.md)需要 VM 服務的 `PATH` 能找到相容的原生 Linux CLI，與本機是否已安裝無關。

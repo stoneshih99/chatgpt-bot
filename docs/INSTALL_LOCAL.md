@@ -16,6 +16,8 @@
 
 ## 圖形化安裝
 
+兩台電腦各自安裝時，可在[同步中心](SYNC.md#github-私人儲存庫)連接同一個 GitHub 私人儲存庫以同步 Bot 資料。無須另外安裝 Git。
+
 已有常駐主機時，另一台電腦選「連接既有工作台」即可。換機要用備份建立本機工作台，請點安裝程式上方「從雲端還原」。詳見[多裝置連線和換機還原](SYNC.md)。
 
 1. Mac 雙擊 `Install.command`，Windows 雙擊 `Install.cmd`，Linux 桌面雙擊 `Install.desktop`。首次會下載缺少的元件，請保留啟動視窗。

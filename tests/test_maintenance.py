@@ -48,7 +48,10 @@ def test_snapshot_and_restore_preserve_extra_tables_and_identity(local, tmp_path
         assert output.stat().st_mode & 0o777 == 0o600
     with pytest.raises(FileExistsError):
         m.backup(output)
+    checkpoint = local / "runtime/github-sync.json"
+    checkpoint.write_text("{}")
     previous = m.restore(output)
+    assert not checkpoint.exists()
     assert value(previous) == 7 and value(state) == 42
     assert (local / "runtime/registration.json").read_text() == "local-only"
 

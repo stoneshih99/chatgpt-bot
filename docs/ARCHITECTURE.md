@@ -30,11 +30,17 @@ flowchart TB
 | 連線中斷 | 關閉分頁後服務仍可工作，主機休眠或服務停止時排程不會觸發 | SSH 通道關閉後，仍在運作的 VM 服務可繼續工作 |
 | 重新啟動服務 | 保留資料，重新登入並確認用量 | 同左，另需建立 SSH 通道才能操作網頁 |
 
-兩套安裝不會同步資料。服務只監聽回環位址，請勿公開 8751。**能連到工作台的人即使沒有登入 ChatGPT，也能讀寫工作資料。** ChatGPT 登入負責模型授權，個人電腦與 VM 的存取權限須由使用者管理。
+各安裝使用獨立的 SQLite，可選擇性同步 Bot 資料。服務只監聽回環位址，請勿公開 8751。**能連到工作台的人即使沒有登入 ChatGPT，也能讀寫工作資料。** ChatGPT 登入負責模型授權，個人電腦與 VM 的存取權限須由使用者管理。
 
 ### 多裝置與雲端備份
 
-「連接既有工作台」只做 SSH 本機轉送。各瀏覽器共用主機的訂閱工作階段、執行鎖與資料庫，分頁透過 `/api/sync/pulse` 檢查資料庫異動。工作台編號獨立於訂閱的主機註冊資料。每台安裝只有自己的狀態，沒有離線編輯佇列或雙向合併。
+「連接既有工作台」只做 SSH 本機轉送。各瀏覽器共用主機的訂閱工作階段、執行鎖與資料庫，分頁透過 `/api/sync/pulse` 檢查資料庫異動。工作台編號獨立於訂閱的主機註冊資料。共用同一台主機不需要 GitHub。
+
+各自安裝時，GitHub 同步使用 GitHub REST API 操作專用私人儲存庫的預設分支。主機從 SQLite 讀取指定欄位，依 Bot、記憶層和 Skill 組合版本資料。主機以 Scrypt 從密碼與隨機鹽值導出金鑰，每次提交用新的隨機 nonce，以 AES-GCM 加密且綁定儲存庫 ID 與分支。只有 `doremi-v1.bin` 進入 Git。`runtime/github-sync.json` 保存最近一次的儲存庫 ID、分支、提交 SHA 和本機識別碼對照。工作台不持久保存同步密碼、衍生金鑰或 GitHub 權杖。
+
+連接後先檢查擁有者、私有性及儲存庫身分。已配對的主機讀取上次提交作為共同版本，確認新提交延續其歷史。比較本機、共同版與遠端，將不同項目的變更合併。遇衝突則以版本和內容摘要綁定使用者的選擇。合併前檢查範圍、格式和 SQLite 約束，提交時提供舊檔案的 blob SHA。網路操作期間不持有資料庫交易。套用前重讀本機，透過 `profiles.edit` 寫入並重建 Markdown。如果遠端提交已成功而本機寫入中止，保留舊基準，下一次重新比對。版本回復會提交新版本。
+
+GitHub 與 Google Drive 共用同步操作鎖。兩者分別持有連線和排程。完整還原會清除 GitHub 比對基準，本機維護還原 SQLite 也會清除。
 
 [同步中心](SYNC.md)使用 Google 桌面 OAuth、PKCE、一次性 state 及瀏覽器 Cookie。主機以 `drive.file` 存取應用程式檔案。首次連接下載指定版本的 Restic 和 rclone，核對封裝檔 SHA-256，呼叫前再檢查執行檔。權杖與密碼只留在服務及其備份子程序，重啟後須重新授權。
 
@@ -46,6 +52,7 @@ flowchart TB
 
 | 責任 | 程式入口 | 關鍵行為 |
 |---|---|---|
+| GitHub 同步 | [gitsync.py](../app/gitsync.py)、[gitdata.py](../app/gitdata.py)、[github.py](../app/github.py)、[github.js](../app/static/github.js) | 工作階段、三方合併、衝突選版、加密儲存與歷史版本 |
 | 同步中心 | [sync.py](../app/sync.py)、[drive.py](../app/drive.py)、[snapshots.py](../app/snapshots.py) | Google Drive 登入、排程、加密備份及還原 |
 | 安裝及維護 | [gui.py](../tools/gui.py)、[install.py](../tools/install.py)、[maintenance.py](../tools/maintenance.py) | 選擇執行位置、啟動本機服務或建立 SSH 通道，管理本機備份、還原與更新 |
 | 工作台介面 | [workspace.html](../app/workspace.html)、[workspace.js](../app/static/workspace.js) | 顯示 Bot 及目前模型，收集使用者確認，接收聊天串流並更新任務狀態 |

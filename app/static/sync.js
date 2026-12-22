@@ -23,13 +23,14 @@ const syncUI=(()=>{
         <p>其他電腦在安裝程式選「連接既有工作台」，透過 SSH 連到這台主機。確認主機編號相同，就能接續對話與任務。</p>
       </section>
       ${s.recovery?`<p class="sync-note">上次還原前的資料保留在 <code>runtime/${esc(s.recovery)}</code>。${state.stopped?"工作台已停止，請先檢查資料，再解除停止、重新授權並逐一啟用排程。":""}</p>`:""}
+      ${githubUI.draw(info,button,busy,date)}
       <section class="sync-backup">
         <div class="sync-line"><h2>${icon("cloud")}Google Drive</h2>
         <span class="sync-tag${ready?" ready":""}">${ready?"已解鎖":s.email?"已連接 · 待解鎖":"尚未連接"}</span>
         ${s.email?button("disconnect","中斷連接","sync-right"):""}</div>
         ${s.email?`<p>${esc(s.email)}</p>`:""}
         <p>備份包含 Bot、記憶、Skills、對話、任務、設定及工作區檔案。在主機加密後上傳，登入授權不隨備份移轉。</p>
-        ${busy?`<p class="sync-note" role="status">${esc(busy)}，請稍候…</p>`:""}
+        ${busy&&!busy.startsWith("GitHub")?`<p class="sync-note" role="status">${esc(busy)}，請稍候…</p>`:""}
         ${s.error&&!busy?`<p class="sync-warning" role="alert">${esc(s.error)}</p>`:""}
         <div class="sync-line sync-actions">${!s.email?button("connect","連接 Google Drive","solid"):
           ready?button("backup","立即備份","solid")+button("schedule","自動備份"):
@@ -54,6 +55,7 @@ const syncUI=(()=>{
     if(pending)throw Error("請等候上一項操作完成。");
     pending=label;
     const submit=modal.open&&$("#editor button[type=submit]");
+    const original=submit?.textContent;
     const dismiss=modal.open?[...modal.querySelectorAll('[data-action=dismiss]')]:[];
     const preventCancel=event=>event.preventDefault();
     if(submit){
@@ -67,12 +69,16 @@ const syncUI=(()=>{
       if(action==="connect")return location.assign(result.url);
       if(action==="restore")return location.reload();
       info=result;
+      if(action.startsWith("github/"))await load();
+    }catch(e){
+      if(action.startsWith("github/"))info=await api("sync").catch(()=>info);
+      throw e;
     }finally{
       pending="";
       if(submit){
         modal.removeEventListener("cancel",preventCancel);
         dismiss.forEach(btn=>btn.disabled=false);
-        submit.textContent=label;
+        submit.textContent=original;
       }
       if(taskUI.route==="sync")$("#work-content").innerHTML=draw();
     }
@@ -80,6 +86,7 @@ const syncUI=(()=>{
   const password=(name="password",create=false)=>`<label>${name==="repeat"?"再次輸入":"備份密碼"}<input type="password" name="${name}"
     required minlength="12" maxlength="256" autocomplete="${create?"new":"current"}-password"></label>`;
   function act(key,id){
+    if(key.startsWith("github/"))return githubUI.act(key.slice(7),id,info.github,request);
     if(key==="connect"){
       dialog("連接 Google Drive",`<p>在同一個 Google Cloud 專案<a target="_blank" rel="noreferrer" href="https://console.cloud.google.com/apis/library/drive.googleapis.com">啟用 Drive API</a>，並<a target="_blank" rel="noreferrer" href="https://console.cloud.google.com/auth/clients">建立桌面應用程式用戶端</a>，下載 JSON。換機請選原來的檔案並登入同一帳號。</p>
         <label>桌面 OAuth 設定檔<input id="sync-client" type="file" accept=".json,application/json" required></label>
