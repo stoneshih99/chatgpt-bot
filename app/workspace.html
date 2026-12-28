@@ -60,9 +60,11 @@
   <header>
     <button class="icon mobile" data-action="menu" aria-label="開啟 Bot 清單" data-icon="menu"></button>
     <div id="heading"></div>
+    <button type="button" id="invite" data-ops-action="invite" data-icon="rooms" hidden>邀請 Bot</button>
     <button type="button" id="delegate" data-task-action="compose" data-icon="delegate" hidden>委派任務</button>
     <button id="panel-btn" class="icon" data-action="panel" data-icon="panel" aria-label="切換 Bot 詳情" title="Bot 詳情"></button>
   </header>
+  <nav id="chat-rooms" aria-label="從這段對話開啟的討論" hidden></nav>
   <div id="chat" tabindex="0" aria-label="對話紀錄"></div>
   <div class="composer">
     <div id="notice" role="status" hidden></div>

@@ -183,6 +183,10 @@ function conversation(){
   const label=b.is_primary?icon("star")+"主助理":({paused:"已暫停",archived:"已封存"})[b.status];
   $("#heading").innerHTML=`<strong>${escapeHTML(b.name)}</strong>${label?`<span class="badge ${b.is_primary?"":"gray"}">${label}</span>`:""}`;
   document.title=b.name+" ｜ Doremi";
+  const links=$("#chat-rooms"),discussions=current.discussions||[];
+  links.hidden=!discussions.length;
+  links.innerHTML='<small>接續討論</small>'+discussions.map(r=>
+    `<button data-task-action="rooms" data-id="${escapeHTML(r.id)}">${icon("rooms")}${escapeHTML(r.name)}</button>`).join("");
   if(current.turns.length){
     chat.innerHTML='<div class="thread">'+current.turns.map(turnHTML).join("")+"</div>";
     chat.scrollTop=chat.scrollHeight;
@@ -311,6 +315,8 @@ function controls(){
   document.body.classList.toggle("stopped",state.stopped);
   const b=current.bot, busy=!!state.running, disabled=b.status!=="active";
   $("#delegate").hidden=!b.is_primary;
+  $("#invite").hidden=disabled;
+  $("#invite").disabled=busy;
   const google=isGemini(modelFor(b));
   $("#connect").hidden=state.stopped||state.enabled;
   $("#connect").innerHTML=icon("link")+(state.signed_in?"確認用量設定":"連接 ChatGPT");

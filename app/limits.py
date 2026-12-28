@@ -29,7 +29,7 @@ def task_count(db, tid):
     return db.execute("SELECT count(*) FROM model_requests WHERE task_id=?", (tid,)).fetchone()[0]
 
 
-def reserve(path, bots, tid=None):
+def reserve(path, bots, tid=None, *, request_limit=None):
     # Check the entire parallel group while holding the writer lock. A rejected
     # group spends nothing and leaves all previous step output intact.
     with ws.connect(path) as db:
@@ -46,7 +46,10 @@ def reserve(path, bots, tid=None):
 
         check("工作台每日", daily, used, len(bots))
         if tid:
-            check("單一任務累計", per_task, task_count(db,tid), len(bots))
+            count = task_count(db, tid)
+            check("單一任務累計", per_task, count, len(bots))
+            if request_limit and count + len(bots) > request_limit:
+                raise Blocked("BLOCKED_LOCAL_LIMIT", "已達本次討論請求上限，已停止且不會自動重送。")
         ids = []
         for bid in bots:
             row = db.execute("""SELECT b.name,l.daily FROM bot_limits l JOIN bots b ON b.id=l.bot_id

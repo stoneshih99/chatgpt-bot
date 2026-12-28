@@ -1,13 +1,17 @@
 "use strict";
 const agentUI=(()=>{
   const esc=value=>escapeHTML(value);
-  async function compose(open){
-    const id=crypto.randomUUID(), bots=state.bots.filter(b=>b.status==="active");
-    const selected=bots.find(b=>b.id===active)||bots[0];
+  async function compose(open,discussion=null){
+    const id=crypto.randomUUID(), bots=state.bots.filter(b=>b.status==="active"&&
+      (!discussion||b.project===discussion.project&&discussion.team.some(m=>m.id===b.id)));
+    if(!bots.length)throw Error("這次討論已無可用的執行者。");
+    const selected=bots.find(b=>b.id===(discussion?.team[1]?.id||active))||bots[0];
     closeDrawers();
-    dialog("新增自主任務",`
+    dialog(discussion?"討論轉為自主任務":"新增自主任務",`
+      ${discussion?`<details class="shared-preview" open><summary>帶入主持人彙整 · 最多 12,000 字</summary><p>${esc(discussion.summary)}</p></details>
+      <small>請修改下方目標，指定要執行的決議。其餘發言與對話紀錄不會附上。</small>`:""}
       <label>執行 Bot<select name="bot_id">${bots.map(b=>`<option value="${esc(b.id)}" ${b===selected?"selected":""}>${esc(b.name)} · ${esc(b.project||"未加入專案")}</option>`).join("")}</select></label>
-      <label>工作目標<textarea name="goal" rows="3" required maxlength="4000" placeholder="將附件整理成庫存報告，檢查數量後交付 inventory.json。"></textarea></label>
+      <label>工作目標<textarea name="goal" rows="3" required maxlength="4000" placeholder="將附件整理成庫存報告，檢查數量後交付 inventory.json。">${esc(discussion?.goal||"")}</textarea></label>
       <label>附加本機檔案（選填）<input type="file" name="inputs" accept=".txt,.md,.json,.csv" multiple></label>
       <small>只使用勾選或上傳的副本，原檔不會被改寫。支援 UTF-8 文字、Markdown、JSON、CSV，最多 3 份，單份 8,000 字，合計 12,000 字。</small>
       <div id="agent-resources"></div>
@@ -28,7 +32,7 @@ const agentUI=(()=>{
           catch{throw Error("請選用 UTF-8 文字檔。");}
           inputs.push({name:f.name,text});
         }
-        await api("agent-tasks",{id,bot_id:data.bot_id,project,goal:data.goal,criteria:data.criteria,
+        await api("agent-tasks",{id,discussion_id:discussion?.id,bot_id:data.bot_id,project,goal:data.goal,criteria:data.criteria,
           required:data.required,contains:data.contains,inputs,skill_id:data.skill_id||"",file_ids,desk_files});
         await open(id);
       });

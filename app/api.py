@@ -147,7 +147,10 @@ def workspace_routes(path, check, lock, running):
             layers = ws.memory_layers(db, bot)
             turns = [dict(t) for t in db.execute(
                 "SELECT * FROM turns WHERE bot_id=? ORDER BY rowid", (bot_id,))]
-        return {"bot": bot, **layers, "turns": turns}
+            discussions = [dict(r) for r in db.execute("""SELECT id,name FROM rooms
+                WHERE project=? AND json_extract(team,'$.source_bot_id')=? ORDER BY rowid DESC""",
+                (bot["project"], bot_id))]
+        return {"bot": bot, **layers, "turns": turns, "discussions": discussions}
 
     @router.post("/bots/{bot_id}")
     async def edit(bot_id: str, patch: ws.Update):

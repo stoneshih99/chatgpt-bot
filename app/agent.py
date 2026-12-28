@@ -46,6 +46,7 @@ class DeskFile(library.Revision):
 
 class Draft(ws.Input):
     id: UUID
+    discussion_id: UUID | None = None
     bot_id: str = Field(min_length=1, max_length=80)
     project: str = Field(max_length=60)
     goal: str = Field(min_length=1, max_length=4000)
@@ -102,7 +103,7 @@ def authorize(task, pending, data):
         remaining = {b["id"] for b in task["team"]}
     needed = set(task["agent_bots"]) & remaining
     if not grant:
-        if needed or len(task["team"])==1:
+        if needed or (len(task["team"]) == 1 and not task["room_id"]):
             raise HTTPException(403, "請重新核對本次自主執行權限。")
         return
     bots = set(grant.bots)

@@ -10,22 +10,40 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from pydantic import Field, StrictBool, StrictInt
 
-from . import control, library, tasks, workspace as ws
+from . import control, discussion, library, limits, tasks, workspace as ws
 
 PERIOD = {"once": 0, "daily": 86400, "weekly": 604800}
 
 
-class Room(ws.Input):
+class Membership(ws.Input):
+    members: list[str] = Field(min_length=1, max_length=3)
+    share_ids: list[str] = Field(default_factory=list, max_length=6)
+
+
+class ChangeMembers(Membership):
+    revision: StrictInt = Field(ge=0)
+
+
+class Room(Membership):
     name: str = Field(min_length=1, max_length=80)
     project: str = Field(max_length=60)
     primary: str
-    members: list[str] = Field(min_length=1, max_length=3)
+    source_bot_id: str = Field(default="", max_length=80)
+
+
+class RoomDraft(tasks.Draft):
+    # Addressing only the host makes the summary the sole step.
+    members: list[str] = Field(max_length=3)
 
 
 class Message(tasks.ModelSelection):
     id: UUID
     text: str = Field(min_length=1, max_length=4000)
-    members: list[str] = Field(min_length=1, max_length=3)
+    members: list[str] = Field(default_factory=list, max_length=3)
+    revision: StrictInt = Field(default=0, ge=0)
+    history_ids: list[str] | None = Field(default=None, max_length=6)
+    rounds: StrictInt = Field(default=1, ge=1, le=5)
+    request_limit: StrictInt | None = Field(default=None, ge=1, le=16)
     model: str = Field(min_length=1, max_length=160)
 
 
@@ -61,29 +79,6 @@ def initialize(path):
             db.execute("ALTER TABLE routines ADD COLUMN bot_models TEXT NOT NULL DEFAULT '{}'")
 
 
-def room_info(row):
-    if row is None:
-        raise HTTPException(404, "找不到群組。")
-    return dict(row, team=json.loads(row["team"]))
-
-
-def history(db, rid):
-    # Freeze a bounded history on send. Resuming later cannot see future rounds.
-    previous = []
-    remaining = 12000
-    for row in db.execute("""SELECT id,goal FROM tasks WHERE room_id=? AND status='completed'
-                             ORDER BY rowid DESC LIMIT 6""", (rid,)):
-        turn = [{"name": "使用者", "text": row["goal"]}]
-        turn.extend({"name": s["name"], "text": s["result"]} for s in tasks.steps(db, row["id"]))
-        for item in reversed(turn):
-            item["text"] = item["text"][:remaining]
-            previous.append(item)
-            remaining -= len(item["text"])
-            if not remaining:
-                return previous[::-1]
-    return previous[::-1]
-
-
 def verify_team(db, team, project):
     if tasks.team_for(db, [b["id"] for b in team], project) != team:
         raise HTTPException(409, "成員資料已變更，請重新建立。")
@@ -95,38 +90,79 @@ def routes(router, path, check, authorized, lock, running):
 
     @router.post("/rooms")
     async def create_room(data: Room):
+        if ((data.source_bot_id and data.source_bot_id != data.primary)
+                or (data.share_ids and not data.source_bot_id)):
+            raise HTTPException(422, "只能由原對話的 Bot 主持並分享該對話。")
         with ws.connect(path) as db:
-            team = tasks.team_for(db, [data.primary, *data.members], data.project)
+            db.execute("BEGIN IMMEDIATE")
+            team = tasks.team_for(db, [data.primary, *data.members], data.project, host=data.source_bot_id)
+            shared = discussion.private_history(db, team[0], data.project, data.share_ids)
+            meta = dict(team=team, revision=1 if data.source_bot_id else 0,
+                        source_bot_id=data.source_bot_id, shared=shared)
             rid = str(uuid4())
-            db.execute("INSERT INTO rooms VALUES(?,?,?,?)", (rid, data.name, data.project, json.dumps(team)))
+            db.execute("INSERT INTO rooms VALUES(?,?,?,?)", (rid, data.name, data.project, json.dumps(meta)))
             return {"id": rid}
+
+    @router.post("/rooms/{rid}/members")
+    async def change_members(rid: str, data: ChangeMembers):
+        with ws.connect(path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            room = discussion.find(db, rid, data.revision)
+            if db.execute("SELECT 1 FROM tasks WHERE room_id=? AND status='running'", (rid,)).fetchone():
+                raise HTTPException(409, "請先暫停或結束進行中的討論。")
+            host = room["source_bot_id"]
+            lead = room["team"][0]["id"]
+            team = tasks.team_for(db, [lead, *data.members], room["project"], host=host)
+            shared = discussion.consent(discussion.history(db, room), data.share_ids)
+            meta = dict(team=team, revision=data.revision+1, source_bot_id=host, shared=shared)
+            db.execute("UPDATE rooms SET team=? WHERE id=?", (json.dumps(meta), rid))
+            return {"revision": meta["revision"]}
 
     @router.get("/rooms")
     async def rooms():
         with ws.connect(path) as db:
-            return {"rooms": [room_info(r) for r in db.execute("SELECT * FROM rooms ORDER BY rowid DESC")]}
+            items = [discussion.info(r) for r in db.execute("SELECT * FROM rooms ORDER BY rowid DESC")]
+            for room in items:
+                del room["shared"]
+            return {"rooms": items}
 
     @router.get("/rooms/{rid}")
     async def transcript(rid: str):
         with ws.connect(path) as db:
-            room = room_info(db.execute("SELECT * FROM rooms WHERE id=?", (rid,)).fetchone())
-            room["rounds"] = [dict(row, replies=[dict(s) for s in db.execute(
-                """SELECT name,kind,result,status,model FROM task_steps WHERE task_id=? ORDER BY position""", (row["id"],))])
-                for row in db.execute("""SELECT id,goal,status,error,created_at FROM tasks
-                                         WHERE room_id=? ORDER BY rowid""", (rid,))]
+            db.execute("BEGIN")
+            room = discussion.find(db, rid)
+            room["history"] = discussion.history(db, room)
+            room["rounds"] = []
+            executions = {}
+            for job in db.execute("""SELECT id,status,json_extract(resources,'$.discussion.task_id') AS source
+                    FROM tasks WHERE room_id IS NULL AND json_extract(resources,'$.discussion.room_id')=?
+                    ORDER BY rowid""", (rid,)):
+                executions.setdefault(job["source"], []).append(dict(id=job["id"], status=job["status"]))
+            for row in db.execute("""SELECT id,goal,status,error,created_at,team,
+                    coalesce(json_extract(resources,'$.revision'),0) AS revision,
+                    json_extract(resources,'$.request_limit') AS request_limit
+                    FROM tasks WHERE room_id=? ORDER BY rowid""", (rid,)):
+                team = json.loads(row["team"])
+                replies = [dict(s) for s in db.execute("""SELECT name,kind,result,status,model
+                    FROM task_steps WHERE task_id=? ORDER BY position""", (row["id"],))]
+                room["rounds"].append(dict(row, team=team, requests=limits.task_count(db, row["id"]),
+                                           replies=replies, executions=executions.get(row["id"], [])))
             return room
 
     @router.post("/rooms/{rid}/messages")
     async def send(rid: str, data: Message):
         tasks.ensure_available(*runner, data.model)
         with ws.connect(path) as db:
-            room = room_info(db.execute("SELECT * FROM rooms WHERE id=?", (rid,)).fetchone())
-            verify_team(db, room["team"], room["project"])
-            if not set(data.members) <= {b["id"] for b in room["team"][1:]}:
-                raise HTTPException(422, "請選擇群組內的成員。")
-            draft = tasks.Draft(id=data.id, primary=room["team"][0]["id"], project=room["project"],
-                                members=data.members, goal=data.text)
-            tid = tasks.create(db, draft, room_id=rid, resources={"history": history(db, rid)})["id"]
+            db.execute("BEGIN IMMEDIATE")
+            room = discussion.find(db, rid, data.revision)
+            roster = tasks.team_for(db, [b["id"] for b in room["team"]], room["project"],
+                                    host=room["source_bot_id"])
+            if roster != room["team"]:
+                raise HTTPException(409, "成員資料已變更，請重新核對成員。")
+            members, resources = discussion.plan(db, room, data)
+            draft = RoomDraft(id=data.id, primary=roster[0]["id"], project=room["project"],
+                              members=members, goal=data.text)
+            tid = tasks.create(db, draft, room_id=rid, resources=resources)["id"]
             tasks.verify_models(db,tasks.find(db,tid)["team"],data,check)
             tasks.begin(db, tid, tasks.Start(model=data.model, attempt=0))
         tasks.launch(path, tid, *runner, bot_models=data.bot_models)
